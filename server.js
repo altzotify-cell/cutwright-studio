@@ -35,7 +35,7 @@ const PORT = Number(process.env.PORT) || 3333;
 const STUDIO_PORT = Number(process.env.STUDIO_PORT) || 3123;
 let studioPort = STUDIO_PORT; // may move to a free port at start
 const IS_WIN = process.platform === 'win32';
-const BUILD = 35; // bump together with WEB_BUILD in web/app.js so the page can detect a stale server
+const BUILD = 36; // bump together with WEB_BUILD in web/app.js so the page can detect a stale server
 
 /* ------------------------------------------------------------------ */
 /* small utils                                                         */
@@ -93,6 +93,44 @@ function setActive(slug) {
   ACTIVE = slug;
   fs.mkdirSync(HISTORY, { recursive: true });
   fs.mkdirSync(RENDERS, { recursive: true });
+}
+
+/* Live watcher on projects/<slug>/src so external edits (IDE, agent, CLI) update registry & preview automatically. */
+let srcWatchers = [];
+let srcWatchTimer = null;
+function stopSrcWatch() {
+  clearTimeout(srcWatchTimer);
+  srcWatchTimer = null;
+  for (const w of srcWatchers) { try { w.close(); } catch { /* ignore */ } }
+  srcWatchers = [];
+}
+function startSrcWatch() {
+  stopSrcWatch();
+  if (!PROJECT) return;
+  const srcDir = path.join(PROJECT, 'src');
+  if (!exists(srcDir)) return;
+  const onChange = (eventType, filename) => {
+    const name = filename ? String(filename).replace(/\\/g, '/') : '';
+    if (name && (/registry\.generated\.ts$/.test(name) || /(^|\/)\./.test(name) || /\.(tmp|swp|bak)$/i.test(name))) return;
+    if (name && path.extname(name) && !/\.(tsx?|jsx?|css|json)$/i.test(name)) return;
+    clearTimeout(srcWatchTimer);
+    srcWatchTimer = setTimeout(() => {
+      if (!PROJECT) return;
+      try { genRegistry(); } catch { /* ignore */ }
+      try { sse('files', { external: true, file: name || undefined }); } catch { /* ignore */ }
+    }, 250);
+  };
+  try {
+    const w = fs.watch(srcDir, { recursive: true }, onChange);
+    w.on('error', () => {});
+    srcWatchers.push(w);
+  } catch {
+    // Fallback for platforms without recursive fs.watch
+    for (const d of [srcDir, path.join(srcDir, 'compositions'), path.join(srcDir, 'components')]) {
+      if (!exists(d)) continue;
+      try { const w = fs.watch(d, onChange); w.on('error', () => {}); srcWatchers.push(w); } catch { /* ignore */ }
+    }
+  }
 }
 function bootProjects() {
   try {
@@ -1638,6 +1676,7 @@ async function switchProject(slug) {
   pm.writeConfig({ ...pm.readConfig(), active: slug });
   pm.ensureManaged(slug);
   genRegistry();
+  startSrcWatch();
   for (const f of ctx.projectHooks) { try { f(); } catch (e) { log('projects', 'a module could not follow the project switch: ' + e.message, 'err'); } }
   log('projects', `Switched to project "${pm.readProject(slug).name}"`, 'ok');
   if (hasDeps() && (wasRunning || !jobs.studio)) startStudio().catch((e) => log('studio', e.message, 'err'));
@@ -1921,6 +1960,7 @@ let closing = false;
 function shutdown() {
   if (closing) return;
   closing = true;
+  stopSrcWatch();
   for (const j of Object.values(jobs)) killTree(j.proc, true);
   runShutdownHooks();
   process.exit(0);
@@ -1933,6 +1973,7 @@ process.on('exit', () => { for (const j of Object.values(jobs)) killTree(j.proc,
 
 server.listen(PORT, '127.0.0.1', () => {
   genRegistry();
+  startSrcWatch();
   const url = `http://localhost:${PORT}`;
   console.log(`\n  Cutwright Studio (built on Pastecut) is running at ${url}\n  (close this window or press Ctrl+C to stop)\n  Made by altzotify - https://github.com/altzotify-cell\n`);
   if (hasDeps()) {

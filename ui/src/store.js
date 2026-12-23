@@ -16,6 +16,9 @@ export const S = {
   rightTab: 'inspector',
   rev: -1,
   scenes: [],            // compositions (scenes) in the project, kept fresh by the 'files' event
+  plates: { running: false, activeClipId: null, activeComp: null, progress: 0, hasDeps: true, clips: {} },
+  lastPlateUrls: {},     // clipId -> last ready plate url (prevents blank flash while updating)
+  review: null,          // live review stops state, kept fresh by the 'review' SSE event
   clipboard: null,       // a copied clip
   menu: null,            // the open right-click menu {x, y, items}
   guide: false,          // the Guide drawer
@@ -41,8 +44,39 @@ export async function loadDoc() {
   const tl = r.timeline;
   S.doc = tl; S.canUndo = !!r.canUndo; S.canRedo = !!r.canRedo; S.rev = tl.rev;
   if (S.sel && !tl.clips.find((c) => c.id === S.sel)) S.sel = null;
+  // Prune remembered plate URLs for deleted clips
+  const ids = new Set(tl.clips.map((c) => c.id));
+  for (const k of Object.keys(S.lastPlateUrls)) if (!ids.has(k)) delete S.lastPlateUrls[k];
   S.ready = true; S.offline = false; S.error = '';
   emit();
+}
+function applyPlates(data) {
+  if (!data || (data.timeline && data.timeline !== S.tl)) return;
+  const nextUrls = { ...S.lastPlateUrls };
+  for (const [id, info] of Object.entries(data.clips || {})) {
+    if (info && info.url) nextUrls[id] = info.url;
+  }
+  set({ plates: data, lastPlateUrls: nextUrls });
+}
+let platesTimer = 0;
+export function schedulePlates(auto = true, delay = 120) {
+  clearTimeout(platesTimer);
+  platesTimer = setTimeout(() => loadPlates(auto).catch(() => {}), delay);
+}
+export async function loadPlates(auto = true) {
+  try {
+    const r = await get(auto ? '/api/preview/plates?auto=1' : '/api/preview/plates');
+    applyPlates(r);
+  } catch { /* older server or empty */ }
+}
+export async function warmPreview(clipId) {
+  try {
+    const r = await post('/api/preview/warm', clipId ? { clipId } : {});
+    applyPlates(r);
+  } catch (e) { toast(e.message, 'error'); }
+}
+export async function loadReview() {
+  try { const r = await get('/api/doc/review'); set({ review: r }); } catch { /* ignore */ }
 }
 export async function loadAssets() {
   const r = await get('/api/assets');
@@ -61,8 +95,9 @@ export async function loadTimelines() {
 export async function switchTimeline(id) {
   const t = S.timelines.find((x) => x.id === id); if (!t) return;
   pause(); setTimelineId(id);
-  set({ tl: id, sel: null, playhead: 0, proj: { ...S.proj, width: t.width, height: t.height }, doc: null });
+  set({ tl: id, sel: null, playhead: 0, proj: { ...S.proj, width: t.width, height: t.height }, doc: null, lastPlateUrls: {}, plates: { running: false, activeClipId: null, activeComp: null, progress: 0, hasDeps: true, clips: {} } });
   await loadDoc().catch((e) => toast(e.message, 'error'));
+  loadPlates(true); loadReview();
 }
 export async function createVertical() {
   try {
@@ -85,24 +120,30 @@ export async function loadScenes() {
 /** The project changed under us (switched, renamed, resized): start over from the server's truth. */
 export async function reloadEverything() {
   pause(); setTimelineId('main');
-  set({ tl: 'main', sel: null, playhead: 0, clipboard: null, menu: null, timelines: [{ id: 'main', name: 'Main', width: 1920, height: 1080, main: true }] });
+  set({ tl: 'main', sel: null, playhead: 0, clipboard: null, menu: null, lastPlateUrls: {}, plates: { running: false, activeClipId: null, activeComp: null, progress: 0, hasDeps: true, clips: {} }, timelines: [{ id: 'main', name: 'Main', width: 1920, height: 1080, main: true }] });
   await loadProject();
-  await Promise.all([loadTimelines(), loadDoc().catch((e) => set({ error: e.message })), loadAssets().catch(() => {}), loadScenes()]);
+  await Promise.all([loadTimelines(), loadDoc().catch((e) => set({ error: e.message })), loadAssets().catch(() => {}), loadScenes(), loadReview()]);
+  loadPlates(true);
 }
 
 let docTimer = 0, assetTimer = 0, projTimer = 0, filesTimer = 0;
 export function connect() {
-  loadProject().then(loadTimelines); loadScenes(); loadDoc().catch((e) => set({ error: e.message, offline: true })); loadAssets().catch(() => {});
+  loadProject().then(loadTimelines); loadScenes(); loadReview();
+  loadDoc().then(() => loadPlates(true)).catch((e) => set({ error: e.message, offline: true }));
+  loadAssets().catch(() => {});
   const es = new EventSource('/api/events');
-  es.addEventListener('doc', () => { clearTimeout(docTimer); docTimer = setTimeout(() => loadDoc().catch(() => {}), 40); });
+  es.addEventListener('doc', () => { clearTimeout(docTimer); docTimer = setTimeout(() => { loadDoc().then(() => { schedulePlates(true, 80); loadReview(); }).catch(() => {}); }, 40); });
   es.addEventListener('timelines', () => loadTimelines());
-  // changes made in the main Cutwright app (http://localhost:3333/): project switch, name/size/fps, scenes pasted or removed
+  // changes made in the main Cutwright app (http://localhost:3333/) or externally on disk
   es.addEventListener('project', () => { clearTimeout(projTimer); projTimer = setTimeout(() => reloadEverything().catch(() => {}), 120); });
-  es.addEventListener('files', () => { clearTimeout(filesTimer); filesTimer = setTimeout(() => { loadScenes(); loadAssets().catch(() => {}); }, 300); });
+  es.addEventListener('files', () => { clearTimeout(filesTimer); filesTimer = setTimeout(() => { loadScenes(); loadAssets().catch(() => {}); schedulePlates(true, 100); }, 200); });
   es.addEventListener('assets', () => { clearTimeout(assetTimer); assetTimer = setTimeout(() => loadAssets().catch(() => {}), 150); });
-  es.addEventListener('status', () => { if (S.offline) { loadDoc().catch(() => {}); loadAssets().catch(() => {}); loadProject(); loadScenes(); } });
+  es.addEventListener('preview-plates', (e) => { try { applyPlates(JSON.parse(e.data)); } catch { /* ignore */ } });
+  es.addEventListener('timeline-render', (e) => { try { const st = JSON.parse(e.data); if (st && st.state === 'done') loadPlates(false); } catch { /* ignore */ } });
+  es.addEventListener('review', (e) => { try { set({ review: JSON.parse(e.data) }); } catch { loadReview(); } });
+  es.addEventListener('status', () => { if (S.offline) { loadDoc().catch(() => {}); loadAssets().catch(() => {}); loadProject(); loadScenes(); loadReview(); schedulePlates(true, 100); } });
   es.onerror = () => set({ offline: true });
-  es.onopen = () => { if (S.offline) { set({ offline: false }); loadDoc().catch(() => {}); } };
+  es.onopen = () => { if (S.offline) { set({ offline: false }); loadProject().then(loadTimelines); loadDoc().then(() => loadPlates(true)).catch(() => {}); loadAssets().catch(() => {}); loadScenes(); loadReview(); } };
 }
 
 /* ---------- commands ---------- */
@@ -110,6 +151,7 @@ export async function run(command, args = {}) {
   try {
     const r = await post('/api/doc/command', { command, args, actor: 'user', playhead: S.playhead });
     await loadDoc();
+    schedulePlates(true, 150);
     return r;
   } catch (e) {
     toast(e.message, 'error');
@@ -118,11 +160,11 @@ export async function run(command, args = {}) {
   }
 }
 export async function batch(commands) {
-  try { const r = await post('/api/doc/batch', { commands, actor: 'user' }); await loadDoc(); return r; }
+  try { const r = await post('/api/doc/batch', { commands, actor: 'user' }); await loadDoc(); schedulePlates(true, 150); return r; }
   catch (e) { toast(e.message, 'error'); loadDoc().catch(() => {}); return null; }
 }
-export async function undo() { try { await post('/api/doc/undo', { actor: 'user' }); await loadDoc(); } catch (e) { toast(e.message, 'error'); } }
-export async function redo() { try { await post('/api/doc/redo', { actor: 'user' }); await loadDoc(); } catch (e) { toast(e.message, 'error'); } }
+export async function undo() { try { await post('/api/doc/undo', { actor: 'user' }); await loadDoc(); schedulePlates(true, 150); } catch (e) { toast(e.message, 'error'); } }
+export async function redo() { try { await post('/api/doc/redo', { actor: 'user' }); await loadDoc(); schedulePlates(true, 150); } catch (e) { toast(e.message, 'error'); } }
 
 /* ---------- helpers on the document ---------- */
 export const assetOf = (id) => S.assets.find((a) => a.id === id);

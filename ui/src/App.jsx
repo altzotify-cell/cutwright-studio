@@ -15,6 +15,8 @@ function Toolbar({ onRender, onTemplates }) {
   const rev = useS((s) => s.rev);
   const sel = useS((s) => s.sel);
   const tl = useS((s) => s.tl), timelines = useS((s) => s.timelines);
+  const review = useS((s) => s.review);
+  const waitingStop = review && review.mode === 'review' ? (review.stops || []).find((x) => x.state === 'waiting') : null;
   const s = doc ? doc.settings : {};
   return (
     <div className="toolbar">
@@ -42,6 +44,11 @@ function Toolbar({ onRender, onTemplates }) {
       <input type="range" min="-2" max="5" step="0.05" value={Math.log2(zoom)} onChange={(e) => set({ zoom: 2 ** Number(e.target.value) })} style={{ width: 120 }} />
       <button onClick={() => { const end = timelineEnd(); const w = (document.querySelector('.tl-scroll')?.clientWidth || 900) - 200; if (end > 0) set({ zoom: clamp(w / end, 0.15, 40) }); }} title="Fit the whole timeline">Fit</button>
       <PanelsMenu />
+      {waitingStop && (
+        <button className="review-pill" onClick={() => showPanel('notes')} title="Agent is waiting for your approval — click to open Review stops">
+          ⏳ Review: {waitingStop.name} waiting
+        </button>
+      )}
       <button onClick={onTemplates} title="Starter templates shelf (never required for blank projects)">📋 Templates</button>
       <button onClick={() => setGuide(true)} title="Guide and keyboard shortcuts (F1)">? Guide</button>
       <span className="dim rev">rev {rev}</span>

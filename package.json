@@ -11,6 +11,7 @@
     "test:templates": "node tools/templates_test.js",
     "test:fixup": "node tools/fixup_agent_gaps_test.js",
     "test:polish": "node tools/agent_polish_test.js",
+    "test:preview": "node tools/live_preview_test.js",
     "test:review": "node tools/review_test.js",
     "test:footage": "node tools/footage_test.js",
     "test:relpath": "node tools/relpath_test.js",

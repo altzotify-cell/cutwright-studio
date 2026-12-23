@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Moveable from 'react-moveable';
-import { useS, S, assetOf, run, set, orderedTracks, togglePlay, scrub, timelineEnd, toast } from './store.js';
+import { useS, S, assetOf, run, set, orderedTracks, togglePlay, scrub, timelineEnd, toast, warmPreview } from './store.js';
 import { clipEnd, timecode, clamp } from './util.js';
 
 const VISUAL = ['footage', 'image', 'title', 'caption', 'scene', 'overlay'];
@@ -26,6 +26,40 @@ function ClipVideo({ clip, url, muted, fps, fit }) {
     }
   }, [playhead, playing, muted, clip.in, clip.start, clip.speed, clip.volume, url]);
   return <video ref={ref} src={url} preload="auto" playsInline style={{ width: '100%', height: '100%', objectFit: fit.cover ? 'cover' : 'contain', objectPosition: `${fit.fx * 100}% 50%`, display: 'block', pointerEvents: 'none' }} />;
+}
+
+/** One <video> per active Remotion scene or overlay plate. Plate time 0 corresponds to clip.start. */
+function ClipPlate({ clip, url, fps, rendered }) {
+  const ref = useRef(null);
+  const playhead = useS((s) => s.playhead);
+  const playing = useS((s) => s.playing);
+  const maxSec = Math.max(0, ((rendered || clip.duration) - 1) / fps);
+  const sync = (v, force = false) => {
+    if (!v) return;
+    const want = clamp((playhead - clip.start) / fps, 0, maxSec);
+    v.muted = true;
+    v.playbackRate = 1;
+    if (playing) {
+      if (force || Math.abs(v.currentTime - want) > 0.25) { try { v.currentTime = want; } catch { /* not ready */ } }
+      if (want >= maxSec) { if (!v.paused) v.pause(); }
+      else if (v.paused) v.play().catch(() => {});
+    } else {
+      if (!v.paused) v.pause();
+      if (force || Math.abs(v.currentTime - want) > 0.5 / fps) { try { v.currentTime = want; } catch { /* not ready */ } }
+    }
+  };
+  useEffect(() => { sync(ref.current, false); }, [playhead, playing, clip.start, maxSec, url]);
+  return (
+    <video
+      ref={ref}
+      src={url}
+      muted
+      preload="auto"
+      playsInline
+      onLoadedMetadata={(e) => sync(e.currentTarget, true)}
+      style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', pointerEvents: 'none' }}
+    />
+  );
 }
 
 /** Hidden audio element for an active audio-type clip. */
@@ -76,6 +110,8 @@ export default function Preview() {
   const sel = useS((s) => s.sel);
   const proj = useS((s) => s.proj);
   const assets = useS((s) => s.assets);
+  const plates = useS((s) => s.plates);
+  const lastPlateUrls = useS((s) => s.lastPlateUrls);
   const wrapRef = useRef(null);
   const [box, setBox] = useState({ w: 640, h: 360 });
   const [target, setTarget] = useState(null);
@@ -158,7 +194,46 @@ export default function Preview() {
                 {c.type === 'footage' && (url ? <ClipVideo clip={c} url={url} muted={muted} fps={fps} fit={fit} /> : <div className="ph">No preview yet for {c.name || c.assetId}</div>)}
                 {c.type === 'image' && (url ? <img src={url} alt="" draggable={false} style={{ width: '100%', height: '100%', objectFit: fit.cover ? 'cover' : 'contain', objectPosition: `${fit.fx * 100}% 50%`, pointerEvents: 'none' }} /> : <div className="ph">No preview yet</div>)}
                 {isText && <div className={`txt ${c.type}`} style={{ fontSize: Math.max(10, (c.type === 'title' ? 96 : 56) * k) }}>{c.text || (c.type === 'title' ? 'Title' : 'Caption')}</div>}
-                {(c.type === 'scene' || c.type === 'overlay') && <div className="ph scene"><b>{c.type === 'scene' ? 'Scene' : 'Overlay'}: {c.scene || c.name || c.id}</b><span>Rendered in the final video. The preview shows scenes in Phase 4.</span></div>}
+                {(c.type === 'scene' || c.type === 'overlay') && (() => {
+                  const pl = plates && plates.clips ? plates.clips[c.id] : null;
+                  const liveUrl = (pl && pl.url) || lastPlateUrls[c.id] || null;
+                  const updating = !!(pl && (pl.status === 'rendering' || pl.status === 'queued'));
+                  const pct = pl && pl.progress ? Math.round(pl.progress * 100) : 0;
+                  const title = c.scene || c.name || c.id;
+                  if (liveUrl) {
+                    return (
+                      <>
+                        <ClipPlate clip={c} url={liveUrl} fps={fps} rendered={pl && pl.rendered ? pl.rendered : c.duration} />
+                        {updating && <div className="plate-badge">Updating {title}… {pct ? `${pct}%` : ''}</div>}
+                        {pl && pl.status === 'error' && (
+                          <div className="plate-badge err" onPointerDown={(e) => e.stopPropagation()}>
+                            Preview update failed <button className="mini" onClick={() => warmPreview(c.id)}>Retry</button>
+                          </div>
+                        )}
+                      </>
+                    );
+                  }
+                  return (
+                    <div className="ph scene">
+                      <b>{c.type === 'scene' ? 'Scene' : 'Overlay'}: {title}</b>
+                      {updating ? (
+                        <>
+                          <span>{pl.status === 'rendering' ? `Rendering live preview… ${pct}%` : 'Queued for live preview…'}</span>
+                          <div className="plate-prog"><i style={{ width: `${Math.max(6, pct)}%` }} /></div>
+                        </>
+                      ) : pl && pl.status === 'error' ? (
+                        <>
+                          <span className="plate-err">{pl.error || 'Could not render preview.'}</span>
+                          <button className="mini" onPointerDown={(e) => e.stopPropagation()} onClick={() => warmPreview(c.id)}>Retry preview</button>
+                        </>
+                      ) : plates && plates.hasDeps === false ? (
+                        <span>Install Remotion dependencies in the main app to preview scenes.</span>
+                      ) : (
+                        <button className="mini" onPointerDown={(e) => e.stopPropagation()} onClick={() => warmPreview(c.id)}>Render preview</button>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             );
           })}
@@ -198,6 +273,11 @@ export default function Preview() {
         <span className="tc">{timecode(playhead, fps)}</span>
         <span className="tc dim">/ {timecode(end, fps)}</span>
         <span className="grow" />
+        {plates && plates.running && (
+          <span className="transport-live" title="Updating live scene preview in the background">
+            ● Updating {plates.activeComp || 'scene'} {plates.progress ? `${Math.round(plates.progress * 100)}%` : '…'}
+          </span>
+        )}
         <span className="dim">{proj.width}×{proj.height} · {fps} fps</span>
       </div>
     </div>

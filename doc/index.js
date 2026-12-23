@@ -74,12 +74,14 @@ module.exports = function initDoc(ctx) {
     if (why) throw new M.DocError('forbidden', why, 403);
   };
   const userOnly = (req, b) => { if (actorOf(req, b) !== 'user') throw new M.DocError('forbidden', 'Only the user can do that', 403); };
+  const announceReview = (td) => { try { sse('review', reviewOf(td)); } catch { /* ignore */ } };
   api['GET /api/doc/review'] = wrap((req, res, url) => reviewOf(tdir(url)));
   api['POST /api/doc/review/submit'] = wrap(async (req, res, url) => {
     const b = await readJson(req); const td = tdir(url); const now = reviewOf(td); const x = now.stops.find((s) => s.name === b.stop);
     if (!x) throw new M.DocError('bad_args', `stop must be one of ${RV.STOPS.join(', ')}`);
     const s = RV.read(td); s.stops[x.name] = { ...s.stops[x.name], submitted: x.hash, note: String(b.note || '').slice(0, 1000) }; RV.write(td, s);
     announce({ rev: store.load(td).rev, summary: `${x.name} is waiting for review` });
+    announceReview(td);
     return reviewOf(td);
   });
   api['POST /api/doc/review/approve'] = wrap(async (req, res, url) => {
@@ -88,6 +90,7 @@ module.exports = function initDoc(ctx) {
     if (now.stops.slice(0, i).some((s) => s.state !== 'approved')) throw new M.DocError('stale', 'Approve the earlier stops first', 409);
     if (b.hash !== now.stops[i].hash) throw new M.DocError('stale', 'It changed since you looked at it. Check it again, then approve.', 409);
     const s = RV.read(td); s.stops[b.stop] = { ...s.stops[b.stop], approved: b.hash, approvedRev: store.load(td).rev }; RV.write(td, s);
+    announceReview(td);
     return reviewOf(td);
   });
   // a change asked for in plain words: kept as a timeline comment, plus the revision it was asked at
@@ -97,12 +100,14 @@ module.exports = function initDoc(ctx) {
     const r = store.execute(td, { command: 'add_comment', args: { frame, text: b.text }, actor: 'user' });
     const s = RV.read(td); s.tweaks = [...s.tweaks, { commentId: r.result.commentId, rev, frame, text: String(b.text).slice(0, 500) }].slice(-50); RV.write(td, s);
     announce(r);
+    announceReview(td);
     return reviewOf(td);
   });
   api['POST /api/doc/review/mode'] = wrap(async (req, res, url) => {
     const b = await readJson(req); userOnly(req, b); const td = tdir(url);
     if (!RV.MODES.includes(b.mode)) throw new M.DocError('bad_args', `mode must be one of ${RV.MODES.join(', ')}`);
     const s = RV.read(td); s.mode = b.mode; RV.write(td, s);
+    announceReview(td);
     return reviewOf(td);
   });
   const announce = (r) => { try { sse('doc', { rev: r.rev, summary: r.summary }); } catch { /* ignore */ } };

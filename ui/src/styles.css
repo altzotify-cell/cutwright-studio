@@ -54,8 +54,17 @@ textarea { width: 100%; resize: vertical; }
 .layer-text { inset: 38% 15%; display: grid; place-items: center; }
 .layer .txt { color: #fff; font-weight: 800; text-align: center; text-shadow: 0 2px 10px rgba(0,0,0,.7); white-space: pre-wrap; line-height: 1.15; pointer-events: none; }
 .layer .txt.caption { font-weight: 600; background: rgba(0,0,0,.55); padding: .1em .4em; border-radius: 6px; }
-.ph { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; color: #cbd5e1; background: repeating-linear-gradient(45deg,#1f2937,#1f2937 12px,#111827 12px,#111827 24px); padding: 10px; gap: 4px; font-size: 12px; pointer-events: none; }
-.ph.scene span { opacity: .7; font-size: 11px; }
+.ph { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; text-align: center; color: #cbd5e1; background: repeating-linear-gradient(45deg,#1f2937,#1f2937 12px,#111827 12px,#111827 24px); padding: 10px; gap: 6px; font-size: 12px; pointer-events: none; }
+.ph.scene span { opacity: .8; font-size: 11px; max-width: 85%; }
+.ph.scene button { pointer-events: auto; margin-top: 2px; }
+.ph.scene .plate-err { color: #fca5a5; opacity: 1; }
+.plate-prog { width: min(220px, 70%); height: 6px; background: rgba(255,255,255,.12); border-radius: 99px; overflow: hidden; }
+.plate-prog i { display: block; height: 100%; background: var(--accent); transition: width .2s; }
+.plate-badge { position: absolute; left: 8px; top: 8px; padding: 3px 8px; border-radius: 99px; font-size: 11px; background: rgba(15,23,42,.82); border: 1px solid rgba(79,140,255,.5); color: #dbeafe; pointer-events: none; display: inline-flex; align-items: center; gap: 6px; }
+.plate-badge.err { pointer-events: auto; border-color: rgba(239,68,68,.6); color: #fecaca; }
+.transport-live { font-size: 11px; color: #93c5fd; margin-right: 8px; font-variant-numeric: tabular-nums; }
+.review-pill { background: #3b2f0b; border-color: #a16207; color: #fde68a; font-size: 12px; }
+.review-pill:hover:not(:disabled) { background: #4c3d10; border-color: #ca8a04; }
 .stage-hint { position: absolute; inset: 0; display: grid; place-items: center; color: #4b5563; pointer-events: none; }
 .transport { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-top: 1px solid var(--line); background: var(--panel); }
 .transport .play { min-width: 44px; font-size: 16px; } .tc { font-variant-numeric: tabular-nums; font-family: ui-monospace, Consolas, monospace; }

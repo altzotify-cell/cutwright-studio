@@ -132,13 +132,14 @@ module.exports = function initRender(ctx) {
   const why = (tail) => { const e = tail.filter((l) => /error|ENOTFOUND|cannot|could not|not found|unable|denied/i.test(l) && !/^\s*at /.test(l)); return (e.length ? e.slice(-2) : tail.slice(-3)).join(' ').slice(0, 400); };
   function proc(cmd, args, o = {}) {
     return new Promise((resolve, reject) => {
+      const tracker = o.track === undefined ? current : o.track;
       const p = o.shell ? spawn(cmd, { shell: true, cwd: o.cwd, windowsHide: true, detached: !IS_WIN, env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1', BROWSER: 'none' } }) : spawn(cmd, args, { cwd: o.cwd, windowsHide: true });
-      if (current) current.procs.add(p);
+      if (tracker && tracker.procs) tracker.procs.add(p);
       let tail = [];
       const feed = (b) => { for (const raw of b.toString().split(/\r\n|\n|\r/)) { const line = raw.trimEnd(); if (!line) continue; tail.push(line); if (tail.length > 40) tail.shift(); if (o.onLine) o.onLine(line); } };
       p.stdout && p.stdout.on('data', feed); p.stderr && p.stderr.on('data', feed);
       p.on('error', reject);
-      p.on('close', (code) => { if (current) current.procs.delete(p); if (current && current.cancelled) return reject(new Error('Cancelled.')); code === 0 ? resolve(tail) : reject(new Error(`${o.label || 'A step'} failed: ${why(tail)}`)); });
+      p.on('close', (code) => { if (tracker && tracker.procs) tracker.procs.delete(p); if (tracker && tracker.cancelled) return reject(new Error('Cancelled.')); code === 0 ? resolve(tail) : reject(new Error(`${o.label || 'A step'} failed: ${why(tail)}`)); });
     });
   }
   const ffbin = () => { const b = ctx.media.findBin('ffmpeg'); if (!b) throw new Error('ffmpeg was not found. Run the Doctor.'); return b; };
@@ -162,6 +163,26 @@ module.exports = function initRender(ctx) {
   /* ---------- Lane B: Remotion scene (opaque) and overlay (alpha) ---------- */
   const FRAME_RE = /^element-(\d+)\.png$/;
   const thumbFileOf = (dir, l) => path.join(cacheDir(dir), `thumb_${l.key}.${l.ext}`);
+  const previewFileOf = (dir, l) => path.join(cacheDir(dir), `prv_${l.key}.${l.alpha ? 'webm' : 'mp4'}`);
+
+  /** Lightweight browser-playable VP9+alpha WebM preview for transparent overlays. */
+  async function encodeOverlayWebm(inputArgs, outWebm, track) {
+    const uniq = Math.random().toString(36).slice(2, 8);
+    const tmp = outWebm.replace(/\.webm$/, `.${uniq}.partial.webm`);
+    try {
+      await ffmpeg([
+        ...inputArgs,
+        '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+        '-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-auto-alt-ref', '0',
+        '-crf', '36', '-b:v', '0', '-deadline', 'realtime', '-cpu-used', '6',
+        '-an', tmp,
+      ], { label: 'Overlay preview webm', track });
+      if (fs.existsSync(tmp)) fs.renameSync(tmp, outWebm);
+    } finally {
+      try { if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true }); } catch { /* ignore */ }
+    }
+  }
+
   async function makeRemotion(l, plan, dir, onFrame, opts = {}) {
     if (!ctx.hasDeps()) throw new Error('Scene and overlay clips need the Remotion engine. Click "Install dependencies" in the main app first.');
     ctx.genRegistry();
@@ -191,6 +212,9 @@ module.exports = function initRender(ctx) {
       const pattern = lens.size === 1 ? `element-%0${[...lens][0]}d.png` : 'element-%d.png';
       await ffmpeg(['-framerate', String(plan.fps), '-start_number', String(Math.min(...nums)), '-i', path.join(seq, pattern), '-c:v', 'png', '-pix_fmt', 'rgba', '-an', tmp], {});
       fs.renameSync(tmp, targetFile);
+      if (!opts.thumb) {
+        try { await encodeOverlayWebm(['-framerate', String(plan.fps), '-start_number', String(Math.min(...nums)), '-i', path.join(seq, pattern)], previewFileOf(dir, l), current); } catch { /* preview webm is best-effort */ }
+      }
     } finally { fs.rmSync(seq, { recursive: true, force: true }); }
   }
 
@@ -405,10 +429,199 @@ module.exports = function initRender(ctx) {
     }
   }
 
+  /* ---------- realtime timeline preview plates (background worker) ---------- */
+  if (ctx.mediaDirs) ctx.mediaDirs['/media/plates/'] = () => cacheDir(need());
+
+  let previewJob = null; // { root, tlId, key, clipId, comp, progress, procs: Set, cancelled: false }
+  const previewErrors = new Map(); // key -> { message, at }
+
+  function plateSourceFor(dir, l) {
+    if (!l.alpha) {
+      if (fs.existsSync(l.file)) return { url: `/media/plates/${encodeURIComponent(path.basename(l.file))}`, quality: 'full', file: l.file };
+      const prv = previewFileOf(dir, l);
+      if (fs.existsSync(prv)) return { url: `/media/plates/${encodeURIComponent(path.basename(prv))}`, quality: 'preview', file: prv };
+      return null;
+    }
+    const prv = previewFileOf(dir, l);
+    if (fs.existsSync(prv)) return { url: `/media/plates/${encodeURIComponent(path.basename(prv))}`, quality: fs.existsSync(l.file) ? 'full' : 'preview', file: prv };
+    return null;
+  }
+
+  function previewSnapshot(root, tlId = 'main') {
+    const tl = tlDir(root, tlId);
+    const plan = makePlan(root, true, tl, tlId);
+    const doc = store().load(tl);
+    const clips = {};
+    const laneB = plan.layers.filter((l) => l.lane === 'B');
+    const seen = new Set();
+    for (const l of laneB) {
+      seen.add(l.clip.id);
+      const src = plateSourceFor(root, l);
+      const isActive = !!(previewJob && !previewJob.cancelled && previewJob.root === root && previewJob.tlId === tlId && previewJob.key === l.key);
+      const err = previewErrors.get(l.key);
+      let st = 'missing';
+      if (src) st = 'ready';
+      else if (isActive) st = 'rendering';
+      else if (err) st = 'error';
+      else if (previewJob && !previewJob.cancelled && previewJob.root === root && previewJob.tlId === tlId) st = 'queued';
+      clips[l.clip.id] = {
+        clipId: l.clip.id,
+        comp: l.comp,
+        alpha: l.alpha,
+        key: l.key,
+        status: st,
+        url: src ? src.url : null,
+        quality: src ? src.quality : null,
+        frameFrom: l.frameFrom,
+        rendered: l.rendered,
+        duration: l.frames,
+        progress: isActive ? previewJob.progress : (src ? 1 : 0),
+        error: err ? err.message : '',
+      };
+    }
+    for (const c of doc.clips) {
+      if ((c.type !== 'scene' && c.type !== 'overlay') || seen.has(c.id)) continue;
+      const msg = plan.errors.find((e) => e.includes(c.id)) || `Scene "${c.scene || ''}" is not in this project.`;
+      clips[c.id] = {
+        clipId: c.id, comp: c.scene || '', alpha: c.type === 'overlay', key: '',
+        status: 'error', url: null, quality: null, frameFrom: c.in || 0, rendered: 0, duration: c.duration, progress: 0, error: msg,
+      };
+    }
+    const running = !!(previewJob && !previewJob.cancelled && previewJob.root === root && previewJob.tlId === tlId);
+    return {
+      rev: plan.rev,
+      timeline: tlId,
+      hasDeps: ctx.hasDeps(),
+      running,
+      activeClipId: running ? previewJob.clipId : null,
+      activeComp: running ? previewJob.comp : null,
+      progress: running ? previewJob.progress : 0,
+      clips,
+    };
+  }
+
+  function publishPreview(root, tlId = 'main') {
+    try {
+      if (!ctx.PROJECT || path.resolve(root) !== path.resolve(ctx.PROJECT)) return;
+      sse('preview-plates', previewSnapshot(root, tlId));
+    } catch { /* ignore */ }
+  }
+
+  function cancelPreview() {
+    if (!previewJob) return;
+    const job = previewJob;
+    job.cancelled = true;
+    previewJob = null;
+    for (const p of job.procs) ctx.killTree(p);
+    publishPreview(job.root, job.tlId);
+  }
+
+  async function makePreviewPlate(l, plan, dir, job, onFrame) {
+    fs.mkdirSync(cacheDir(dir), { recursive: true });
+    const out = previewFileOf(dir, l);
+    if (l.alpha && fs.existsSync(l.file)) {
+      await encodeOverlayWebm(['-i', l.file], out, job);
+      return;
+    }
+    if (!ctx.hasDeps()) throw new Error('Install dependencies in the main app first to preview scenes.');
+    ctx.genRegistry();
+    const browser = process.env.PASTECUT_BROWSER && !/["\r\n]/.test(process.env.PASTECUT_BROWSER) ? ` --browser-executable=${ctx.q(process.env.PASTECUT_BROWSER)}` : '';
+    const gl = ctx.glFlag && ctx.glFlag(); const glArg = gl ? ` --gl=${gl}` : '';
+    const scale = Math.min(1, Math.max(0.5, Math.round((960 / Math.max(l.compW || 1920, 1)) * 100) / 100));
+    const scaleArg = scale < 0.99 ? ` --scale=${scale}` : '';
+    const range = `--frames=${l.frameFrom}-${l.frameTo}`;
+    const onLine = (line) => { const m = /(\d+)\/(\d+)/.exec(line); if (m && /render|frame/i.test(line)) onFrame(Number(m[1]), Number(m[2])); };
+    const uniq = Math.random().toString(36).slice(2, 8);
+    if (!l.alpha) {
+      const tmp = out.replace(/\.mp4$/, `.${uniq}.partial.mp4`);
+      try {
+        const cmd = ctx.remotionCmd(`render src/index.ts ${l.comp} ${ctx.q(path.relative(dir, tmp).replace(/\\/g, '/'))} --codec=h264 --crf=26 --x264-preset=ultrafast --muted ${range}${scaleArg}${glArg}${browser} ${ctx.publicDirArg()}`);
+        await proc(cmd, null, { shell: true, cwd: dir, onLine, label: `Preview ${l.comp}`, track: job });
+        if (!fs.existsSync(tmp)) throw new Error(`Remotion finished but made no preview for scene ${l.comp}.`);
+        fs.renameSync(tmp, out);
+      } finally {
+        try { if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true }); } catch { /* ignore */ }
+      }
+      return;
+    }
+    const seq = path.join(cacheDir(dir), `tmp_prv_${l.key}_${uniq}`);
+    fs.rmSync(seq, { recursive: true, force: true });
+    try {
+      const cmd = ctx.remotionCmd(`render src/index.ts ${l.comp} ${ctx.q(path.relative(dir, seq).replace(/\\/g, '/'))} --sequence --image-format=png --muted ${range}${scaleArg}${glArg}${browser} ${ctx.publicDirArg()}`);
+      await proc(cmd, null, { shell: true, cwd: dir, onLine, label: `Preview overlay ${l.comp}`, track: job });
+      const names = fs.readdirSync(seq).filter((n) => FRAME_RE.test(n));
+      if (!names.length) throw new Error(`Remotion made no frames for overlay ${l.comp}.`);
+      const nums = names.map((n) => Number(n.match(FRAME_RE)[1])); const lens = new Set(names.map((n) => n.match(FRAME_RE)[1].length));
+      const pattern = lens.size === 1 ? `element-%0${[...lens][0]}d.png` : 'element-%d.png';
+      await encodeOverlayWebm(['-framerate', String(plan.fps), '-start_number', String(Math.min(...nums)), '-i', path.join(seq, pattern)], out, job);
+    } finally { fs.rmSync(seq, { recursive: true, force: true }); }
+  }
+
+  function kickPreviewWorker(root, tlId = 'main', preferClipId = null) {
+    if (current || ctx.jobs.render || (ctx.busyRender && ctx.busyRender())) return;
+    let plan;
+    try { plan = makePlan(root, true, tlDir(root, tlId), tlId); } catch { return; }
+    const laneB = plan.layers.filter((l) => l.lane === 'B');
+    const deps = ctx.hasDeps();
+    const todo = [];
+    const seenKeys = new Set();
+    for (const l of laneB) {
+      if (seenKeys.has(l.key)) continue;
+      seenKeys.add(l.key);
+      if (plateSourceFor(root, l)) continue;
+      if (!deps && !(l.alpha && fs.existsSync(l.file))) continue;
+      if (preferClipId && l.clip.id === preferClipId) previewErrors.delete(l.key);
+      if (previewErrors.has(l.key)) continue;
+      todo.push(l);
+    }
+    if (preferClipId) todo.sort((a, b) => (a.clip.id === preferClipId ? -1 : b.clip.id === preferClipId ? 1 : 0));
+
+    if (previewJob && !previewJob.cancelled) {
+      const stillValid = previewJob.root === root && previewJob.tlId === tlId && todo.some((l) => l.key === previewJob.key);
+      if (stillValid && (!preferClipId || previewJob.clipId === preferClipId)) return;
+      cancelPreview();
+    }
+    if (!todo.length) { publishPreview(root, tlId); return; }
+
+    const next = todo[0];
+    const job = { root, tlId, key: next.key, clipId: next.clip.id, comp: next.comp, progress: 0, procs: new Set(), cancelled: false };
+    previewJob = job;
+    publishPreview(root, tlId);
+
+    let lastEmit = 0;
+    const onFrame = (d, t) => {
+      if (job.cancelled || previewJob !== job) return;
+      job.progress = t ? Math.min(0.99, d / t) : 0;
+      const now = Date.now();
+      if (now - lastEmit >= 250) { lastEmit = now; publishPreview(root, tlId); }
+    };
+
+    makePreviewPlate(next, plan, root, job, onFrame)
+      .then(() => {
+        if (previewJob === job) previewJob = null;
+        if (job.cancelled) return;
+        previewErrors.delete(next.key);
+        publishPreview(root, tlId);
+        if (ctx.PROJECT && path.resolve(root) === path.resolve(ctx.PROJECT)) kickPreviewWorker(root, tlId);
+      })
+      .catch((e) => {
+        if (previewJob === job) previewJob = null;
+        if (job.cancelled) return;
+        previewErrors.set(next.key, { message: clean(e.message), at: Date.now() });
+        log('preview', `preview plate failed for ${next.comp}: ${clean(e.message)}`, 'err');
+        publishPreview(root, tlId);
+        if (ctx.PROJECT && path.resolve(root) === path.resolve(ctx.PROJECT)) kickPreviewWorker(root, tlId);
+      });
+  }
+
+  if (Array.isArray(ctx.projectHooks)) ctx.projectHooks.push(() => { previewErrors.clear(); cancelPreview(); });
+  if (Array.isArray(ctx.onShutdown)) ctx.onShutdown.push(() => cancelPreview());
+
   /** Runs fn(run) as "the" running job (one at a time) so progress, cancel and the dialog work for any long task. */
   async function runExclusive(label, dir, fn) {
     if (current) throw new HttpError(409, 'A timeline render or export is already running.');
     if (ctx.jobs.render || (ctx.busyRender && ctx.busyRender())) throw new HttpError(409, 'A render from the Render tab is running. Wait for it to finish.');
+    cancelPreview();
     const run = { dir, procs: new Set(), cancelled: false, state: 'running', phase: label, step: 0, steps: 1, progress: 0, startedAt: Date.now(), draft: false, rev: 0, summary: null, timings: {} };
     current = run; publish();
     try { const r = await fn(run); run.state = 'done'; return r; }
@@ -437,8 +650,23 @@ module.exports = function initRender(ctx) {
 
   function prune(dir) {
     // cache clean-up: anything not used for 14 days goes
-    try { const cd = cacheDir(dir); const cutoff = Date.now() - 14 * 86400000; for (const f of fs.readdirSync(cd)) { if (!/^(seg|img|scn|ovl)_/.test(f)) continue; const p = path.join(cd, f); if (fs.statSync(p).mtimeMs < cutoff) fs.rmSync(p, { force: true }); } } catch { /* nothing */ }
+    try { const cd = cacheDir(dir); const cutoff = Date.now() - 14 * 86400000; for (const f of fs.readdirSync(cd)) { if (!/^(seg|img|scn|ovl|prv)_/.test(f)) continue; const p = path.join(cd, f); if (fs.statSync(p).mtimeMs < cutoff) fs.rmSync(p, { force: true }); } } catch { /* nothing */ }
   }
+
+  api['GET /api/preview/plates'] = (req, res, url) => {
+    const dir = need();
+    const tid = url.searchParams.get('timeline') || 'main';
+    if (url.searchParams.get('auto') === '1') kickPreviewWorker(dir, tid);
+    return previewSnapshot(dir, tid);
+  };
+  api['POST /api/preview/warm'] = async (req, res, url) => {
+    const dir = need(); const b = await readJson(req);
+    const tid = (b && b.timeline) || (url && url.searchParams.get('timeline')) || 'main';
+    const clipId = b && b.clipId ? String(b.clipId) : null;
+    if (!clipId) previewErrors.clear();
+    kickPreviewWorker(dir, tid, clipId);
+    return previewSnapshot(dir, tid);
+  };
 
   api['GET /api/timeline-render/plan'] = (req, res, url) => { const dir = need(); const tid = url.searchParams.get('timeline') || 'main'; const plan = makePlan(dir, url.searchParams.get('draft') === '1', tlDir(dir, tid), tid); return { ok: plan.errors.length === 0, ...summary(plan) }; };
   api['GET /api/timeline-render/status'] = () => status();
@@ -454,11 +682,12 @@ module.exports = function initRender(ctx) {
     }
     const plan = makePlan(dir, b.draft === true, tlDir(dir, tid), tid);
     if (plan.errors.length) throw new HttpError(422, plan.errors.slice(0, 3).join(' '));
+    cancelPreview();
     prune(dir);
     const run = { plan, dir, draft: plan.draft, rev: plan.rev, procs: new Set(), cancelled: false, state: 'running', phase: 'Starting', step: 0, steps: 0, progress: 0, startedAt: Date.now(), summary: summary(plan) };
     current = run; publish();
     execute(run).then(() => { run.state = 'done'; }).catch((e) => { run.state = run.cancelled ? 'cancelled' : 'failed'; run.error = clean(e.message); log('render', `timeline render ${run.state}: ${run.error}`, run.cancelled ? 'info' : 'err'); })
-      .finally(() => { run.finishedAt = Date.now(); run.phase = run.state === 'done' ? 'Done' : run.phase; last = run; current = null; delete run.plan; for (const p of run.procs) ctx.killTree(p); publish(); try { sse('renders', {}); } catch { /* ignore */ } });
+      .finally(() => { run.finishedAt = Date.now(); run.phase = run.state === 'done' ? 'Done' : run.phase; last = run; current = null; delete run.plan; for (const p of run.procs) ctx.killTree(p); publish(); publishPreview(dir, tid); try { sse('renders', {}); } catch { /* ignore */ } });
     return { ok: true, started: true, ...summary(plan) };
   };
   api['POST /api/timeline-render/warm-plates'] = async (req, res, url) => {
@@ -473,26 +702,29 @@ module.exports = function initRender(ctx) {
     if (plan.errors.length) throw new HttpError(422, plan.errors.slice(0, 3).join(' '));
     const laneB = plan.layers.filter((l) => l.lane === 'B');
     const todo = laneB.filter((l) => !l.cached);
-    if (!todo.length) return { ok: true, started: false, alreadyCached: true, cached: laneB.length, toRender: 0, rev: plan.rev };
+    if (!todo.length) { publishPreview(dir, tid); return { ok: true, started: false, alreadyCached: true, cached: laneB.length, toRender: 0, rev: plan.rev }; }
     if (current) throw new HttpError(409, 'A timeline render is already running.');
     if (ctx.jobs.render || (ctx.busyRender && ctx.busyRender())) throw new HttpError(409, 'A render from the Render tab is running. Wait for it to finish.');
     if (!ctx.hasDeps()) throw new HttpError(400, 'Scene and overlay clips need the Remotion engine. Click "Install dependencies" in the main app first.');
+    cancelPreview();
     fs.mkdirSync(cacheDir(dir), { recursive: true });
     const run = { dir, draft: false, rev: plan.rev, procs: new Set(), cancelled: false, state: 'running', phase: 'Pre-rendering plates', step: 0, steps: todo.length, progress: 0, startedAt: Date.now(), summary: summary(plan), timings: {} };
     current = run; publish();
     renderLayers(run, plan, todo, 0)
       .then(() => { run.state = 'done'; run.phase = 'Plates cached'; })
       .catch((e) => { run.state = run.cancelled ? 'cancelled' : 'failed'; run.error = clean(e.message); log('render', `warm-plates ${run.state}: ${run.error}`, run.cancelled ? 'info' : 'err'); })
-      .finally(() => { run.finishedAt = Date.now(); last = run; current = null; for (const p of run.procs) ctx.killTree(p); publish(); });
+      .finally(() => { run.finishedAt = Date.now(); last = run; current = null; for (const p of run.procs) ctx.killTree(p); publish(); publishPreview(dir, tid); });
     return { ok: true, started: true, alreadyCached: false, cached: laneB.length - todo.length, toRender: todo.length, rev: plan.rev, clips: todo.map((l) => ({ clipId: l.clip.id, comp: l.comp, alpha: l.alpha })) };
   };
   api['POST /api/timeline-render/cancel'] = () => { if (!current) throw new HttpError(409, 'No timeline render is running.'); current.cancelled = true; for (const p of current.procs) ctx.killTree(p); return { ok: true }; };
   api['POST /api/timeline-render/clear-cache'] = () => {
     const dir = need(); if (current) throw new HttpError(409, 'A timeline render is running.');
+    cancelPreview(); previewErrors.clear();
     let n = 0, bytes = 0; const cd = cacheDir(dir);
-    try { for (const f of fs.readdirSync(cd)) { if (!/^(seg|img|scn|ovl|thumb|tmp)_/.test(f)) continue; const p = path.join(cd, f); try { bytes += fs.statSync(p).size; } catch { /* dir */ } fs.rmSync(p, { recursive: true, force: true }); n++; } } catch { /* none */ }
+    try { for (const f of fs.readdirSync(cd)) { if (!/^(seg|img|scn|ovl|prv|thumb|tmp)_/.test(f)) continue; const p = path.join(cd, f); try { bytes += fs.statSync(p).size; } catch { /* dir */ } fs.rmSync(p, { recursive: true, force: true }); n++; } } catch { /* none */ }
+    publishPreview(dir, 'main');
     return { ok: true, removed: n, bytes };
   };
-  ctx.timelineRender = { makePlan, summary, renderLayers, runExclusive, cacheDir, tlDir, stillAt, warmStills, outDir, outName, status };
+  ctx.timelineRender = { makePlan, summary, renderLayers, runExclusive, cacheDir, tlDir, stillAt, warmStills, outDir, outName, status, previewSnapshot, kickPreviewWorker, cancelPreview };
   return { makePlan, status };
 };

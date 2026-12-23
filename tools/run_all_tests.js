@@ -35,6 +35,7 @@ const suites = [
   { name: 'test:templates', cmd: process.execPath, args: ['tools/templates_test.js'], req: null },
   { name: 'test:fixup', cmd: process.execPath, args: ['tools/fixup_agent_gaps_test.js'], req: null },
   { name: 'test:polish', cmd: process.execPath, args: ['tools/agent_polish_test.js'], req: null },
+  { name: 'test:preview', cmd: process.execPath, args: ['tools/live_preview_test.js'], req: null },
   { name: 'test:api', cmd: process.execPath, args: ['tools/api_sweep.js'], req: null },
   { name: 'smoke', cmd: process.execPath, args: ['tools/smoke.js'], req: hasEngine ? null : 'requires engine/node_modules (Remotion)' },
   { name: 'test:flow', cmd: process.execPath, args: ['tools/flow_test.js'], req: hasEngine ? null : 'requires engine/node_modules (Remotion)' },

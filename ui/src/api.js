@@ -1,7 +1,7 @@
 let timeline = 'main';
 export const setTimelineId = (id) => { timeline = id || 'main'; };
 export const getTimelineId = () => timeline;
-const withTl = (p) => (timeline !== 'main' && (p.startsWith('/api/doc') || p.startsWith('/api/timeline-render')) ? p + (p.includes('?') ? '&' : '?') + 'timeline=' + encodeURIComponent(timeline) : p);
+const withTl = (p) => (timeline !== 'main' && (p.startsWith('/api/doc') || p.startsWith('/api/timeline-render') || p.startsWith('/api/preview')) ? p + (p.includes('?') ? '&' : '?') + 'timeline=' + encodeURIComponent(timeline) : p);
 const HEAD = { 'x-pastecut': '1', 'Content-Type': 'application/json' };
 
 async function parse(r) {

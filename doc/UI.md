@@ -15,7 +15,7 @@ Space play/pause · S split (selected clip, else the top clip under the playhead
 - Drag a clip to move it (also between tracks of the same kind), drag its edges to trim. The server does the snapping and refuses overlaps; refusals show as a red message.
 - Drag from the bin onto a lane (kind must match), double-click or "+" to add at the playhead. If the lane is busy the clip goes to a free track, or a new one is made.
 - Files dropped on the bin are uploaded (`/api/assets/upload`); a path box imports in place.
-- Preview plays the 640 px proxies with `<video>`/`<audio>`, in step with the playhead. Titles and captions are drawn live. Scene and overlay clips show a placeholder card (real preview is Phase 4).
+- Preview plays the 640 px proxies with `<video>`/`<audio>`, in step with the playhead. Titles and captions are drawn live. Scene and overlay clips auto-render fast preview plates in the background (reusing full cached plates when available, with transparent VP9 WebM for overlays) and swap live over SSE without page reloads or preview restarts.
 - The agent's pending proposals show as dashed yellow ghost clips (for `add_clip`) and in the Notes tab with Accept / Reject. A 🔒 on a clip means the agent may not change it.
 
 ## Server additions in this phase

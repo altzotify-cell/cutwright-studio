@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useS, S, run, set, seek, clipById, assetOf, toast } from './store.js';
+import { useS, S, run, set, seek, clipById, assetOf, toast, loadReview } from './store.js';
 import { get, post, getTimelineId } from './api.js';
 import { timecode, shortTime } from './util.js';
 
@@ -56,7 +56,7 @@ export function Inspector() {
       <div className="group">
         <h4>{c.type[0].toUpperCase() + c.type.slice(1)} <span className="dim">{c.id}</span></h4>
         <label className="f"><span>Name</span><input defaultValue={c.name} key={c.id + c.name} onBlur={(e) => { if (e.target.value !== c.name) run('set_clip', { clipId: c.id, name: e.target.value }); }} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} /></label>
-        {c.type === 'scene' && <SceneField c={c} />}
+        {(c.type === 'scene' || c.type === 'overlay') && <SceneField c={c} />}
         {asset && <div className="dim small">From {asset.name}</div>}
         <div className="grid2">
           <Num label="Starts at (frame)" value={c.start} digits={0} min={0} onCommit={(v) => run('move', { clipId: c.id, start: Math.round(v) })} />
@@ -189,12 +189,10 @@ function Tweak({ t, rev }) {
 function Review() {
   const [ask, setAsk] = useState('');
   const rev = useS((s) => s.doc && s.doc.rev);
-  const [r, setR] = useState(null);
+  const r = useS((s) => s.review);
   const [err, setErr] = useState('');
-  const load = () => get('/api/doc/review').then(setR).catch((e) => setErr(e.message));
-  // polled: a submit from the agent changes no revision
-  useEffect(() => { load(); const t = setInterval(load, 3000); return () => clearInterval(t); }, [rev, getTimelineId()]);
-  const send = (what, body) => post(`/api/doc/review/${what}`, body).then((j) => { setR(j); setErr(''); }).catch((e) => { setErr(e.message); load(); });
+  useEffect(() => { loadReview(); }, [rev, getTimelineId()]);
+  const send = (what, body) => post(`/api/doc/review/${what}`, body).then((j) => { set({ review: j }); setErr(''); }).catch((e) => { setErr(e.message); loadReview(); });
   if (!r) return null;
   const askNow = () => { if (ask.trim()) { send('tweak', { frame: S.playhead, text: ask.trim() }); setAsk(''); } };
   return (

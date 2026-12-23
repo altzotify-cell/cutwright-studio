@@ -3,7 +3,7 @@
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-const WEB_BUILD = 35; // must match BUILD in server.js
+const WEB_BUILD = 36; // must match BUILD in server.js
 const state = { status: null, files: [], compositions: [], assets: [], parsed: null, renders: [] };
 
 /* ---------- helpers ---------- */
@@ -61,11 +61,14 @@ $$('.tab-btn').forEach((b) => b.addEventListener('click', () => showTab(b.datase
 
 /* ---------- events from the server ---------- */
 const es = new EventSource('/api/events');
+let esWasDown = false;
 es.addEventListener('log', (e) => addLog(JSON.parse(e.data)));
 es.addEventListener('status', (e) => { state.status = JSON.parse(e.data); renderStatus(); });
 es.addEventListener('files', () => refresh());
 es.addEventListener('renders', () => loadRenders());
-es.addEventListener('project', () => { state.parsed = null; if (typeof renderParsed === 'function') renderParsed(); });
+es.addEventListener('project', () => { state.parsed = null; if (typeof renderParsed === 'function') renderParsed(); refresh(); });
+es.onerror = () => { esWasDown = true; };
+es.onopen = () => { if (esWasDown) { esWasDown = false; refresh().catch(() => {}); loadRenders().catch(() => {}); } };
 
 function checkBuild(build) {
   $('#stale').hidden = build === WEB_BUILD;
