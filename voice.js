@@ -896,6 +896,7 @@ module.exports = function initVoice(ctx) {
     const b = await readJson(req);
     const tlId = (b && typeof b.timeline === 'string' && b.timeline) || 'main';
     const tlDir = ctx.doc.variants.resolve(ctx.PROJECT, tlId, HttpError);
+    const actor = ctx.doc.checkAgentEdit ? ctx.doc.checkAgentEdit(req, b, tlDir) : 'user';
     const tl = timeline(loadProject(), loadManifest());
     if (!tl.segments.length) throw new HttpError(400, 'No generated voice segments to sync yet. Generate voiceover first.');
     let doc = ctx.doc.store.load(tlDir);
@@ -905,13 +906,13 @@ module.exports = function initVoice(ctx) {
 
     let voiceTrack = doc.tracks.find((t) => t.kind === 'audio' && /^voice$/i.test(t.name));
     if (!voiceTrack) {
-      const r = ctx.doc.store.execute(tlDir, { command: 'add_track', args: { kind: 'audio', name: 'Voice' }, actor: 'user' });
+      const r = ctx.doc.store.execute(tlDir, { command: 'add_track', args: { kind: 'audio', name: 'Voice' }, actor });
       voiceTrack = { id: r.result.trackId };
       doc = ctx.doc.store.load(tlDir);
     }
     let capTrack = doc.tracks.find((t) => t.kind === 'caption');
     if (withCaptions && !capTrack) {
-      const r = ctx.doc.store.execute(tlDir, { command: 'add_track', args: { kind: 'caption', name: 'Captions' }, actor: 'user' });
+      const r = ctx.doc.store.execute(tlDir, { command: 'add_track', args: { kind: 'caption', name: 'Captions' }, actor });
       capTrack = { id: r.result.trackId };
       doc = ctx.doc.store.load(tlDir);
     }
@@ -945,7 +946,7 @@ module.exports = function initVoice(ctx) {
     }
     let lastRev = doc.rev;
     for (let i = 0; i < cmds.length; i += 90) {
-      const res = ctx.doc.store.execute(tlDir, { command: 'batch', args: { commands: cmds.slice(i, i + 90) }, actor: 'user' });
+      const res = ctx.doc.store.execute(tlDir, { command: 'batch', args: { commands: cmds.slice(i, i + 90) }, actor });
       lastRev = res.rev;
     }
     sse('doc', { timeline: tlId, rev: lastRev });

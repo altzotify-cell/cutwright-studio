@@ -4,9 +4,18 @@
 // Run `cutwright help`. Rules for agents: AGENT_RULES.md (or `cutwright rules`).
 const fs = require('fs');
 const path = require('path');
-const { makeClient, ApiError, normalizeRubric } = require('./client');
+const { makeClient, ApiError, normalizeRubric, formatCommandSchemas } = require('./client');
 
 const HELP = `cutwright: work on the same project as the user (Studio must be running; default http://localhost:3333)
+
+PROJECTS & TEMPLATES
+  projects                                       list all projects and show the active project
+  project create <name> [--kind landscape|portrait] [--width N --height N --fps N] [--no-open]
+  project switch <slug>                          switch the active project
+  templates                                      list starter templates (Movie Recap, Comic, Stat Explainer, Short-Form)
+  template <id>                                  show full template details & AGENT_BRIEF.md
+  template create <id> [name]                    create a new project from a starter template
+  template apply <id>                            non-destructively add template tracks, markers & AGENT_BRIEF.md
 
 READ
   summary                         the timeline as plain text (tracks, clips, locks, markers, comments, proposals)
@@ -18,7 +27,7 @@ READ
   timelines                       list all timeline versions (main, 9:16, ...)
   timeline create <name> [--width 1080 --height 1920 --reframe]
   changes <rev>                   what changed since revision <rev> (read this at the start of every turn)
-  commands                        the command names
+  commands [name]                 command parameter schemas, types, ranges & examples (or one command)
   still <frame> [--tag name]      frame N of the finished picture, as a PNG file (draft size). Look at the file it prints.
   sheet [--from F --to T --count 12 --cols 4]   contact sheet of a range
   diff <tagA> <tagB>              how two tagged stills differ (take "before" and "after" stills with --tag)
@@ -33,6 +42,18 @@ EDIT (always as the agent; a clip the user touched is LOCKED: propose instead)
                                   safe-apply a Remotion TSX scene (typecheck, contract check, rollback) and optionally place it
   propose "<note>" '<json array of {command,args}>'   suggest; the user accepts or rejects
   undo | redo                                      only your own latest change
+
+AUDIO (VOICE, SFX, MUSIC)
+  sfx list [--category C] [--query Q]             list library SFX sounds
+  sfx starter                                     generate 12 built-in CC0 starter SFX sounds
+  sfx add <id> [--start F --duration F --volume V --track t2 --fade-in S --fade-out S]
+  sfx sync [--composition C]                      sync composition SFX cues onto timeline
+  music list [--query Q]                          list library music tracks
+  music add <id> [--start F --duration F --volume V --no-duck --duck-to 0.25 --fade-in S --fade-out S --track t2]
+  voice status                                    show voiceover segments, readiness, and engines
+  voice sync [--no-replace] [--no-captions]       place ready voice segments + bound captions onto timeline
+  voice pronunciation                             show project & global TTS pronunciation dictionaries
+  voice pronunciation set '<json>' [--scope project|global]
 
 REVIEW (only the user approves and sets the mode)
   review                                           mode and the four stops
@@ -55,7 +76,7 @@ LOOK AND FIX (budget 6 looks per scene, cap 10)
 
 OTHER
   rules                           print the agent rules
-Flags: --url http://host:port   --timeline <id>   --json (raw JSON)`;
+Flags: --url http://host:port   --project <slug>   --timeline <id>   --json (raw JSON)`;
 
 function parseArgs(argv) {
   const pos = [], flags = {};
@@ -72,13 +93,152 @@ async function main(argv) {
   const cmd = pos[0] || 'help';
   if (cmd === 'help' || flags.help) { console.log(HELP); return; }
   if (cmd === 'rules') { console.log(fs.readFileSync(path.join(__dirname, '..', 'AGENT_RULES.md'), 'utf8')); return; }
-  const c = makeClient({ base: flags.url, timeline: flags.timeline && flags.timeline !== true ? flags.timeline : undefined });
+  const c = makeClient({
+    base: flags.url,
+    timeline: flags.timeline && flags.timeline !== true ? flags.timeline : undefined,
+    project: flags.project && flags.project !== true ? flags.project : undefined,
+  });
   const raw = !!flags.json;
   const out = (j, text) => console.log(raw ? JSON.stringify(j, null, 2) : text);
   const num = (v, name) => { if (v === undefined || v === true || !/^-?\d+$/.test(String(v))) throw new Error(`${name} must be a whole number.`); return Number(v); };
+  const flt = (v, name) => { const n = Number(v); if (v === undefined || v === true || !Number.isFinite(n)) throw new Error(`${name} must be a number.`); return n; };
   const sub = pos[1];
 
   switch (cmd) {
+    case 'projects': {
+      const j = await c.get('/api/projects');
+      return out(j, `Active: ${j.active}\n` + (j.projects || []).map((p) => `  ${p.slug}: "${p.name}" (${p.width}x${p.height} @ ${p.fps}fps)${p.slug === j.active ? ' [active]' : ''}`).join('\n'));
+    }
+    case 'project': {
+      if (sub === 'create') {
+        const name = pos[2];
+        if (!name) throw new Error('Usage: project create <name> [--kind landscape|portrait] [--width N --height N --fps N] [--no-open]');
+        const j = await c.post('/api/projects/create', {
+          name,
+          ...(flags.kind && flags.kind !== true ? { kind: flags.kind } : {}),
+          ...(flags.width !== undefined ? { width: num(flags.width, '--width') } : {}),
+          ...(flags.height !== undefined ? { height: num(flags.height, '--height') } : {}),
+          ...(flags.fps !== undefined ? { fps: num(flags.fps, '--fps') } : {}),
+          ...(flags['no-open'] ? { open: false } : {}),
+        });
+        return out(j, `Created project "${name}". Active project: ${j.active}`);
+      }
+      if (sub === 'switch') {
+        if (!pos[2]) throw new Error('Usage: project switch <slug>');
+        const j = await c.post('/api/projects/switch', { slug: pos[2] });
+        return out(j, `Switched active project to "${j.active}".`);
+      }
+      throw new Error('Usage: project <create|switch> ...');
+    }
+    case 'templates': {
+      const j = await c.get('/api/templates');
+      return out(j, (j.templates || []).map((t) => `  ${t.id}: "${t.name}" (${t.aspect}, ${t.width}x${t.height} @ ${t.fps}fps) — ${t.tagline}`).join('\n'));
+    }
+    case 'template': {
+      if (sub === 'create') {
+        const id = pos[2];
+        if (!id) throw new Error('Usage: template create <templateId> [name]');
+        const j = await c.post('/api/templates/create', { templateId: id, ...(pos[3] ? { name: pos[3] } : {}), ...(flags['no-open'] ? { open: false } : {}) });
+        return out(j, `Created "${j.name}" (slug: ${j.slug}) from template "${j.templateId}".`);
+      }
+      if (sub === 'apply') {
+        const id = pos[2];
+        if (!id) throw new Error('Usage: template apply <templateId>');
+        const j = await c.post('/api/templates/apply', { templateId: id, timeline: c.getTimeline() });
+        return out(j, `Applied template "${j.templateId}" (${j.appliedCommands} command(s), rev ${j.rev}).`);
+      }
+      if (!sub) throw new Error('Usage: template <id> | template create <id> [name] | template apply <id>');
+      const j = await c.get('/api/templates/get', { id: sub });
+      const t = j.template;
+      return out(j, `${t.id}: "${t.name}" (${t.aspect}, ${t.width}x${t.height} @ ${t.fps}fps)\n${t.description}\n\n${t.brief}`);
+    }
+    case 'sfx': {
+      if (sub === 'list' || !sub) {
+        const j = await c.get('/api/sfx/state');
+        let list = j.sounds || [];
+        if (flags.category && flags.category !== true) list = list.filter((s) => String(s.category || '').toLowerCase() === String(flags.category).toLowerCase());
+        if (flags.query && flags.query !== true) { const q = String(flags.query).toLowerCase(); list = list.filter((s) => `${s.id} ${s.name} ${s.category} ${(s.tags || []).join(' ')}`.toLowerCase().includes(q)); }
+        return out({ sounds: list }, list.length ? list.map((s) => `  ${s.id} (${s.category || 'general'}, ${(s.duration || 0).toFixed(2)}s): ${s.name}`).join('\n') : 'No matching SFX sounds. Run: cutwright sfx starter');
+      }
+      if (sub === 'starter') {
+        const j = await c.post('/api/sfx/starter', {});
+        const st = await c.get('/api/sfx/state');
+        return out({ ...j, count: (st.sounds || []).length }, `Starter SFX ready (${(st.sounds || []).length} sound(s) in library).`);
+      }
+      if (sub === 'add') {
+        const id = pos[2];
+        if (!id) throw new Error('Usage: sfx add <sfxId> [--start F --duration F --volume V --track t2 --fade-in S --fade-out S]');
+        const j = await c.post('/api/sfx/add-clip', {
+          id, timeline: c.getTimeline(),
+          ...(flags.start !== undefined ? { start: num(flags.start, '--start') } : {}),
+          ...(flags.duration !== undefined ? { duration: num(flags.duration, '--duration') } : {}),
+          ...(flags.volume !== undefined ? { volume: flt(flags.volume, '--volume') } : {}),
+          ...(flags.track && flags.track !== true ? { trackId: flags.track } : {}),
+          ...(flags['fade-in'] !== undefined ? { fadeIn: flt(flags['fade-in'], '--fade-in') } : {}),
+          ...(flags['fade-out'] !== undefined ? { fadeOut: flt(flags['fade-out'], '--fade-out') } : {}),
+        });
+        return out(j, `Placed SFX ${id} as ${j.clipId} on ${j.trackId} (rev ${j.rev}).`);
+      }
+      if (sub === 'sync') {
+        const j = await c.post('/api/sfx/sync-timeline', { timeline: c.getTimeline(), ...(flags.composition && flags.composition !== true ? { composition: flags.composition } : {}) });
+        return out(j, `Synced ${j.count} SFX cue(s) onto timeline (rev ${j.rev}).`);
+      }
+      throw new Error('Usage: sfx <list|starter|add|sync> ...');
+    }
+    case 'music': {
+      if (sub === 'list' || !sub) {
+        const j = await c.get('/api/music/state');
+        let list = j.tracks || [];
+        if (flags.query && flags.query !== true) { const q = String(flags.query).toLowerCase(); list = list.filter((t) => `${t.id} ${t.name} ${(t.tags || []).join(' ')}`.toLowerCase().includes(q)); }
+        return out({ tracks: list }, list.length ? list.map((t) => `  ${t.id} (${(t.duration || 0).toFixed(1)}s): ${t.name}`).join('\n') : 'No matching music tracks in library/music/.');
+      }
+      if (sub === 'add') {
+        const id = pos[2];
+        if (!id) throw new Error('Usage: music add <musicId> [--start F --duration F --volume V --no-duck --duck-to 0.25 --fade-in S --fade-out S --track t2]');
+        const j = await c.post('/api/music/add-clip', {
+          id, timeline: c.getTimeline(),
+          ...(flags.start !== undefined ? { start: num(flags.start, '--start') } : {}),
+          ...(flags.duration !== undefined ? { duration: num(flags.duration, '--duration') } : {}),
+          ...(flags.volume !== undefined ? { volume: flt(flags.volume, '--volume') } : {}),
+          ...(flags['no-duck'] ? { duck: false } : {}),
+          ...(flags['duck-to'] !== undefined ? { duckTo: flt(flags['duck-to'], '--duck-to') } : {}),
+          ...(flags['fade-in'] !== undefined ? { fadeIn: flt(flags['fade-in'], '--fade-in') } : {}),
+          ...(flags['fade-out'] !== undefined ? { fadeOut: flt(flags['fade-out'], '--fade-out') } : {}),
+          ...(flags.track && flags.track !== true ? { trackId: flags.track } : {}),
+        });
+        return out(j, `Placed music ${id} as ${j.clipId} on ${j.trackId} (rev ${j.rev}).`);
+      }
+      throw new Error('Usage: music <list|add> ...');
+    }
+    case 'voice': {
+      if (sub === 'status' || !sub) {
+        const j = await c.get('/api/voice/state');
+        const segs = (j.project && j.project.segments) || [];
+        const ready = segs.filter((s) => s.ready).length;
+        return out(j, `Voice: ${segs.length} segment(s) (${ready} ready). Engines: ${JSON.stringify(j.engines || {})}`);
+      }
+      if (sub === 'sync') {
+        const j = await c.post('/api/voice/sync-timeline', {
+          timeline: c.getTimeline(),
+          replace: !flags['no-replace'],
+          captions: !flags['no-captions'],
+        });
+        return out(j, `Synced ${j.count} voice segment(s) onto ${j.voiceTrackId}${j.captionTrackId ? ` + captions on ${j.captionTrackId}` : ''} (rev ${j.rev}).`);
+      }
+      if (sub === 'pronunciation') {
+        if (pos[2] === 'set') {
+          const dict = jsonArg(pos[3], 'pronunciation JSON');
+          const cur = (await c.get('/api/voice/state')).pronunciation || { global: {}, project: {} };
+          const scope = flags.scope === 'global' ? 'global' : 'project';
+          const payload = scope === 'global' ? { global: dict, project: cur.project } : { global: cur.global, project: dict };
+          const j = await c.post('/api/voice/pronunciation', payload);
+          return out(j, `Updated ${scope} pronunciation dictionary (${Object.keys(j.pronunciation[scope]).length} entry/entries).`);
+        }
+        const j = await c.get('/api/voice/state');
+        return out(j.pronunciation, JSON.stringify(j.pronunciation || { global: {}, project: {} }, null, 2));
+      }
+      throw new Error('Usage: voice <status|sync|pronunciation> ...');
+    }
     case 'summary': { const j = await c.get('/api/agent/summary'); return out(j, j.text); }
     case 'assets': { const j = await c.get('/api/assets/catalog', flags.all ? { all: 1 } : undefined); return out(j, j.text); }
     case 'asset': {
@@ -146,7 +306,10 @@ async function main(argv) {
       throw new Error('Usage: timeline create <name> [--width 1080 --height 1920 --reframe]');
     }
     case 'changes': { const j = await c.get('/api/doc/changes', { since: num(sub, 'revision') }); return out(j, j.text); }
-    case 'commands': { const j = await c.get('/api/doc/commands'); return out(j, `Commands: ${j.commands.join(', ')}\nYou may not use: lock, unlock, accept_proposal, reject_proposal (user only).`); }
+    case 'commands': {
+      const j = await c.get('/api/doc/commands', sub ? { command: sub } : undefined);
+      return out(j, formatCommandSchemas(j, sub));
+    }
     case 'do': {
       if (!sub) throw new Error('Usage: do <command> \'<json args>\'');
       const args = pos[2] !== undefined ? jsonArg(pos[2], 'args') : {};
@@ -249,7 +412,12 @@ async function main(argv) {
     default: throw new Error(`Unknown command "${cmd}". Run: cutwright help`);
   }
 }
+
 main(process.argv.slice(2)).catch((e) => {
-  console.error(e instanceof ApiError ? `Error${e.code ? ` (${e.code})` : ''}: ${e.message}${e.code === 'locked' ? '\nThe user edited this by hand. Use propose instead of do.' : ''}${e.code === 'conflict' ? '\nThe project changed since you read it. Run: changes <rev> and try again.' : ''}` : `Error: ${e.message}`);
+  const tag = e instanceof ApiError && e.code ? ` (${e.code})` : '';
+  console.error(`Error${tag}: ${e.message}`);
+  if (e instanceof ApiError && e.code === 'locked') console.error('Hint: the user edited that clip by hand. Use `cutwright propose "<why>" \'[...]\'` instead.');
+  if (e instanceof ApiError && e.code === 'conflict') console.error('Hint: run `cutwright changes <rev>` to see what moved, then retry.');
+  if (e instanceof ApiError && e.code === 'project_changed') console.error('Hint: run `cutwright projects` or `cutwright summary` to see the active project.');
   process.exit(1);
 });

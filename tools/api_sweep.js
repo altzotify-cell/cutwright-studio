@@ -2,6 +2,7 @@
 'use strict';
 /*
  * API sweep: node tools/api_sweep.js
+ * Cross-platform (Windows, macOS, Linux).
  * Boots the server on a THROWAWAY COPY of this folder (so nothing in your library or projects changes), calls every GET
  * route, then every POST route with an empty body and with junk. A route passes when it answers with JSON and never 500s
  * or kills the server. Skipped on purpose: routes that start installs, open OS windows or start long jobs.
@@ -14,19 +15,35 @@ const { spawn, spawnSync } = require('child_process');
 
 const SRC = path.resolve(__dirname, '..');
 const PORT = Number(process.env.SWEEP_PORT) || 3395;
+const IS_WIN = process.platform === 'win32';
 const SKIP = new Set(['POST /api/timeline-render/start', 'POST /api/timeline-render/warm-plates', 'POST /api/export/timeline', 'POST /api/install', 'POST /api/studio', 'POST /api/open-folder', 'POST /api/export/open', 'POST /api/sfx/open-folder', 'POST /api/music/open-folder',
   'POST /api/voice/setup', 'POST /api/voice/generate', 'POST /api/voice/build-full', 'POST /api/voice/transcribe', 'POST /api/sfx/url-import', 'POST /api/sfx/url-import/install',
   'POST /api/phase-g/install-character-package', 'POST /api/render', 'POST /api/render-packs', 'POST /api/render-test-overlay', 'POST /api/check', 'POST /api/engine/test', 'POST /api/sfx/find-packs']);
 
+const SKIP_DIRS = new Set(['.git', 'legacy', 'node_modules', 'venvs', 'models', 'project-zips', 'trash', '.voicelab']);
+
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cw-sweep-'));
 const work = path.join(tmp, 'app');
-spawnSync('cp', ['-a', SRC, work]);
-// share the installed engine instead of copying it
-if (fs.existsSync(path.join(SRC, 'engine', 'node_modules'))) {
-  fs.rmSync(path.join(work, 'engine', 'node_modules'), { recursive: true, force: true });
-  fs.symlinkSync(path.join(SRC, 'engine', 'node_modules'), path.join(work, 'engine', 'node_modules'));
+
+fs.cpSync(SRC, work, {
+  recursive: true,
+  filter: (src) => {
+    const rel = path.relative(SRC, src);
+    if (!rel) return true;
+    const parts = rel.split(path.sep);
+    if (parts.some((p) => SKIP_DIRS.has(p))) return false;
+    if (parts[0] === 'projects' && parts.length >= 3 && (parts[2] === 'renders' || parts[2] === 'exports' || parts[2] === '.render-cache')) return false;
+    return true;
+  },
+});
+
+// Share the installed engine if present instead of copying hundreds of MB
+const srcEngineNm = path.join(SRC, 'engine', 'node_modules');
+if (fs.existsSync(srcEngineNm)) {
+  const dstEngineNm = path.join(work, 'engine', 'node_modules');
+  fs.rmSync(dstEngineNm, { recursive: true, force: true });
+  fs.symlinkSync(srcEngineNm, dstEngineNm, IS_WIN ? 'junction' : 'dir');
 }
-fs.rmSync(path.join(work, 'legacy'), { recursive: true, force: true });
 
 const routes = new Set();
 for (const f of ['server.js', 'projects.js', 'voice.js', 'exports.js', 'music.js', 'sfx.js', 'sfx_url.js', 'doctor.js', 'doc/index.js', 'footage/index.js', 'render/index.js', 'render/export_doc.js', 'agent/index.js', 'templates/index.js']) {
@@ -48,15 +65,31 @@ function call(method, url, body, headers = {}) {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+function killSrv(srv) {
+  if (!srv || !srv.pid) return;
+  try {
+    if (IS_WIN) spawnSync('taskkill', ['/PID', String(srv.pid), '/T', '/F'], { stdio: 'ignore' });
+    else process.kill(-srv.pid, 'SIGKILL');
+  } catch {
+    try { srv.kill('SIGKILL'); } catch { /* gone */ }
+  }
+}
+
 (async () => {
-  const srv = spawn(process.execPath, ['server.js'], { cwd: work, env: Object.assign({}, process.env, { PORT: String(PORT), STUDIO_PORT: String(PORT + 100) }), stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  const srv = spawn(process.execPath, ['server.js'], {
+    cwd: work,
+    env: Object.assign({}, process.env, { PORT: String(PORT), STUDIO_PORT: String(PORT + 100), NO_OPEN: '1' }),
+    stdio: ['ignore', 'pipe', 'pipe'],
+    detached: !IS_WIN,
+    windowsHide: true,
+  });
   let log = ''; srv.stdout.on('data', (d) => { log += d; }); srv.stderr.on('data', (d) => { log += d; });
   let alive = true; srv.on('exit', () => { alive = false; });
-  const stop = () => { try { process.kill(-srv.pid, 'SIGKILL'); } catch { /* gone */ } try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* ignore */ } };
+  const stop = () => { killSrv(srv); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* ignore */ } };
   process.on('exit', stop);
   let up = false;
   for (let i = 0; i < 40 && !up; i++) { up = (await call('GET', '/api/status')).status === 200; if (!up) await sleep(250); }
-  if (!up) { console.log('FAIL  server did not start\n' + log.slice(-500)); process.exit(1); }
+  if (!up) { console.log('FAIL  server did not start\n' + log.slice(-500)); stop(); process.exit(1); }
 
   const bad = []; let n = 0;
   const check = (label, r, allow5xx = false) => {
@@ -83,6 +116,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   if (badHost.status !== 403) bad.push('request with a foreign Host header was not refused: ' + badHost.status);
   const trav = await call('GET', '/..%2f..%2fetc/passwd'); n++;
   if (trav.status === 200 && /root:/.test(trav.text)) bad.push('PATH TRAVERSAL: /etc/passwd served');
+  const badProj = await call('GET', '/api/doc', undefined, { 'x-cutwright-project': 'nonexistent-slug' }); n++;
+  if (badProj.status !== 409 || !(badProj.json && badProj.json.code === 'project_changed')) bad.push('mismatched x-cutwright-project was not refused with 409 project_changed: ' + badProj.status);
   n++; if (!(await call('GET', '/api/status')).status) bad.push('server not answering at the end');
 
   console.log(`${n} calls, ${list.filter((x) => x.startsWith('GET ')).length} GET + ${list.filter((x) => x.startsWith('POST ') && !SKIP.has(x)).length} POST routes (${[...SKIP].filter((x) => routes.has(x)).length} skipped on purpose)`);

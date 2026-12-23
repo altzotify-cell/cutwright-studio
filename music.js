@@ -23,11 +23,9 @@ module.exports = function initMusic(ctx) {
       return { version: 1, tracks: Array.isArray(c.tracks) ? c.tracks : [] };
     } catch { return { version: 1, tracks: [] }; }
   };
+  const { writeAtomic } = require('./doc/atomic');
   const writeCatalog = c => {
-    fs.mkdirSync(root(), { recursive: true });
-    const tmp = catalogFile() + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(c, null, 2));
-    fs.renameSync(tmp, catalogFile());
+    writeAtomic(catalogFile(), JSON.stringify(c, null, 2));
   };
   const slug = s => String(s || 'track').toLowerCase().replace(/\.[^.]+$/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'track';
   const makeId = (name, tracks) => {
@@ -366,6 +364,7 @@ module.exports = function initMusic(ctx) {
     if (!fs.existsSync(full)) throw new HttpError(404, `Music file is missing on disk (${track.file}).`);
     const tlId = (b && typeof b.timeline === 'string' && b.timeline) || 'main';
     const tlDir = ctx.doc.variants.resolve(ctx.PROJECT, tlId, HttpError);
+    const actor = ctx.doc.checkAgentEdit ? ctx.doc.checkAgentEdit(req, b, tlDir) : 'user';
     const store = ctx.doc.store;
     let doc = store.load(tlDir);
     const fps = store.fpsOf(tlDir);
@@ -389,7 +388,7 @@ module.exports = function initMusic(ctx) {
     }
     if (!trackId) {
       const mCount = doc.tracks.filter((t) => t.kind === 'audio' && /^music/i.test(t.name)).length;
-      const r = store.execute(tlDir, { command: 'add_track', args: { kind: 'audio', name: mCount ? `Music ${mCount + 1}` : 'Music' }, actor: 'user' });
+      const r = store.execute(tlDir, { command: 'add_track', args: { kind: 'audio', name: mCount ? `Music ${mCount + 1}` : 'Music' }, actor });
       trackId = r.result.trackId;
       doc = store.load(tlDir);
     }
@@ -398,7 +397,7 @@ module.exports = function initMusic(ctx) {
       cmds.push({ command: 'register_asset', args: { id: assetId, kind: 'audio', name: track.name || track.id, durationFrames: assetFrames, path: full, info: { seconds: track.duration || 30, hasAudio: true, hasVideo: false } } });
     }
     cmds.push({ command: 'add_clip', args: { type: 'music', trackId, assetId, name: track.name || track.id, start, duration: dur, volume, snap: false, props: { duck, duckTo, fadeIn, fadeOut } } });
-    const res = store.execute(tlDir, { command: 'batch', args: { commands: cmds }, actor: 'user' });
+    const res = store.execute(tlDir, { command: 'batch', args: { commands: cmds }, actor });
     const clipRes = res.result[res.result.length - 1];
     sse('doc', { timeline: tlId, rev: res.rev });
     sse('assets', {});

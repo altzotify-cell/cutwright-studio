@@ -35,7 +35,7 @@ const PORT = Number(process.env.PORT) || 3333;
 const STUDIO_PORT = Number(process.env.STUDIO_PORT) || 3123;
 let studioPort = STUDIO_PORT; // may move to a free port at start
 const IS_WIN = process.platform === 'win32';
-const BUILD = 34; // bump together with WEB_BUILD in web/app.js so the page can detect a stale server
+const BUILD = 35; // bump together with WEB_BUILD in web/app.js so the page can detect a stale server
 
 /* ------------------------------------------------------------------ */
 /* small utils                                                         */
@@ -836,7 +836,9 @@ async function readJson(req, limit = 25 * 1024 * 1024) {
 }
 const json = (res, data, status = 200) => {
   const body = JSON.stringify(data);
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
+  if (ACTIVE) headers['X-Cutwright-Active-Project'] = ACTIVE;
+  res.writeHead(status, headers);
   res.end(body);
 };
 
@@ -1551,6 +1553,7 @@ api['POST /api/render'] = async (req) => {
   if (!hasDeps()) throw new HttpError(400, 'Install dependencies first.');
   const b = await readJson(req);
   if (jobs.render || renderQueue || renderPostprocessing) throw new HttpError(409, 'A render is already running.');
+  if (ctx.timelineRender && ctx.timelineRender.status().state === 'running') throw new HttpError(409, 'A timeline render is already running. Wait for it to finish.');
   if (Array.isArray(b.items)) {
     if (!b.items.length) throw new HttpError(400, 'Select at least one composition to render.');
     if (b.items.length > 120) throw new HttpError(400, 'A render queue is limited to 120 outputs at a time.');
@@ -1579,6 +1582,7 @@ api['POST /api/render-test-overlay'] = async (req) => {
   if (!hasDeps()) throw new HttpError(400, 'Install dependencies first.');
   const b = await readJson(req);
   if (jobs.render || renderQueue || renderPostprocessing) throw new HttpError(409, 'A render is already running.');
+  if (ctx.timelineRender && ctx.timelineRender.status().state === 'running') throw new HttpError(409, 'A timeline render is already running. Wait for it to finish.');
   const format = ALPHA_FORMATS.includes(b.format) ? b.format : 'png_mov';
   const entry = path.join(PROJECT, ALPHA_TEST_ENTRY);
   fs.mkdirSync(path.dirname(entry), { recursive: true });
@@ -1606,6 +1610,7 @@ api['POST /api/open-folder'] = async (req) => {
 /* ---- projects ---- */
 function busyReason() {
   if (renderPostprocessing) return 'A render is still packing its MOV. Wait for it to finish first.';
+  if (ctx.timelineRender && ctx.timelineRender.status().state === 'running') return 'A timeline render is still running. Wait for it to finish or cancel it first.';
   for (const n of ['render', 'install', 'check', 'deepcheck', 'voice-setup']) if (jobs[n]) return `${n === 'voice-setup' ? 'The voice setup' : 'A ' + n} is still running. Wait for it to finish or cancel it first.`;
   const v = (ctx.statusHooks.map((h) => { try { return h(); } catch { return {}; } }).find((x) => x.voice) || {}).voice;
   if (v && v.busy) return 'The voice module is busy. Wait for it to finish first.';
@@ -1757,6 +1762,14 @@ api['POST /api/upload'] = async (req, res, url) => {
 
 const HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`, `[::1]:${PORT}`]);
 
+const GLOBAL_API = new Set([
+  '/api/projects', '/api/projects/switch', '/api/projects/create', '/api/projects/duplicate',
+  '/api/projects/rename', '/api/projects/trash', '/api/projects/import',
+  '/api/templates', '/api/templates/get', '/api/templates/create',
+  '/api/status', '/api/doctor', '/api/doc/commands',
+  '/api/sfx/state', '/api/sfx/starter', '/api/music/state', '/api/voice/state',
+]);
+
 const server = http.createServer(async (req, res) => {
   try {
     // Guards against other websites talking to this local server (DNS rebinding, cross-site POSTs)
@@ -1784,6 +1797,14 @@ const server = http.createServer(async (req, res) => {
     if (isApi) {
       const handler = api[`${req.method} ${url.pathname}`];
       if (!handler) throw new HttpError(404, 'Unknown endpoint');
+      if (!GLOBAL_API.has(url.pathname)) {
+        const pinned = String(req.headers['x-cutwright-project'] || url.searchParams.get('project') || '').trim();
+        if (pinned && ACTIVE && pinned !== ACTIVE) {
+          const he = new HttpError(409, `Active project changed to "${ACTIVE}" (request targeted "${pinned}"). Call summary or switch_project to resync.`);
+          he.code = 'project_changed';
+          throw he;
+        }
+      }
       const result = await handler(req, res, url);
       return json(res, result ?? { ok: true });
     }

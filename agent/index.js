@@ -32,8 +32,9 @@ module.exports = function initAgent(ctx) {
   const int = (v, name) => { if (v === null || v === undefined || v === '' || !/^-?\d+$/.test(String(v))) throw new HttpError(400, `${name} must be a whole number.`); return Number(v); };
   const safeTag = (t) => { if (!/^[A-Za-z0-9_-]{1,40}$/.test(t)) throw new HttpError(400, 'A tag is 1 to 40 letters, digits, - or _.'); return t; };
   ctx.mediaDirs['/media/agent/'] = () => A(need());
+  const { writeAtomic } = require('../doc/atomic');
   const readJ = (f, fb) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return fb; } };
-  const writeJ = (f, o) => { fs.mkdirSync(path.dirname(f), { recursive: true }); const t = `${f}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify(o, null, 1)); fs.renameSync(t, f); };
+  const writeJ = (f, o) => writeAtomic(f, JSON.stringify(o, null, 1));
   const url_ = (dir, file) => `/media/agent/${path.relative(A(dir), file).replace(/\\/g, '/')}`;
   const bin = (n) => { const b = ctx.media.findBin(n); if (!b) throw new HttpError(500, `${n} was not found. Run the Doctor.`); return b; };
   const sh = (cmd, args) => new Promise((resolve, reject) => { const p = spawn(cmd, args, { windowsHide: true }); let err = ''; p.stderr.on('data', (b) => { err += b; }); p.on('error', reject); p.on('close', (c) => (c === 0 ? resolve(err) : reject(new Error(err.split('\n').slice(-4).join(' ').trim() || `exit ${c}`)))); });

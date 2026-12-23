@@ -15,6 +15,7 @@ const path = require('path');
 const createStore = require('./store');
 const M = require('./model');
 const { COMMANDS } = require('./commands');
+const { SCHEMAS } = require('./schemas');
 const variants = require('./variants');
 
 /** One-time migration for a project that has no timeline yet: each composition becomes a scene clip on Video 1, in file order. */
@@ -107,7 +108,21 @@ module.exports = function initDoc(ctx) {
   const announce = (r) => { try { sse('doc', { rev: r.rev, summary: r.summary }); } catch { /* ignore */ } };
 
   api['GET /api/doc'] = wrap((req, res, url) => { const d = tdir(url); variants.syncAssets(dir(), d, store); const timeline = store.load(d); return { timeline, fps: store.fpsOf(d), ...store.status(d) }; });
-  api['GET /api/doc/commands'] = () => ({ commands: [...Object.keys(COMMANDS), ...store.META], actors: store.ACTORS, proposable: store.PROPOSABLE });
+  api['GET /api/doc/commands'] = (req, res, url) => {
+    const q = url && url.searchParams ? url.searchParams.get('command') : null;
+    if (q) {
+      if (!SCHEMAS[q]) throw new HttpError(404, `Unknown command "${q}"`);
+      return { command: q, schema: SCHEMAS[q], commands: [...Object.keys(COMMANDS), ...store.META], actors: store.ACTORS, proposable: store.PROPOSABLE };
+    }
+    return {
+      commands: [...Object.keys(COMMANDS), ...store.META],
+      actors: store.ACTORS,
+      proposable: store.PROPOSABLE,
+      schemas: SCHEMAS,
+      props: M.PROP_RANGES,
+      trackAccepts: M.TRACK_ACCEPTS,
+    };
+  };
   api['GET /api/doc/changes'] = wrap((req, res, url) => {
     const raw = url.searchParams.get('since');
     return store.changesSince(tdir(url), raw === null || raw === '' ? NaN : Number(raw));
@@ -152,8 +167,17 @@ module.exports = function initDoc(ctx) {
     try { sse('timelines', {}); } catch { /* ignore */ }
     return { ok: true, timelines: variants.list(dir()) };
   });
+  const checkAgentEdit = (req, b, td) => {
+    const actor = actorOf(req, b || {});
+    if (actor === 'agent' && RV.read(td).mode === 'manual') {
+      const he = new HttpError(403, 'Manual mode: you may only suggest changes. Use propose.');
+      he.code = 'forbidden';
+      throw he;
+    }
+    return actor;
+  };
   api['POST /api/doc/undo'] = undoRedo('undo');
   api['POST /api/doc/redo'] = undoRedo('redo');
-  return { store, variants, review: RV };
+  return { store, variants, review: RV, actorOf, checkAgentEdit };
 };
 module.exports.importCompositions = importCompositions;

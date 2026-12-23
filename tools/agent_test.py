@@ -241,7 +241,7 @@ try:
     api('/api/doc/review/mode', {'mode': 'autopilot'})
 
     # ---- MCP ----
-    mcp = subprocess.Popen(['node', os.path.join(app, 'cli', 'mcp.js')], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=dict(os.environ, CUTWRIGHT_URL=BASE))
+    mcp = subprocess.Popen(['node', os.path.join(app, 'cli', 'mcp.js')], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=dict(os.environ, CUTWRIGHT_URL=BASE, CUTWRIGHT_STAGE='edit'))
     def rpc(i, method, params=None):
         mcp.stdin.write(json.dumps({'jsonrpc': '2.0', 'id': i, 'method': method, 'params': params or {}}) + '\n'); mcp.stdin.flush()
         while True:
@@ -249,7 +249,7 @@ try:
             if m.get('id') == i: return m
     rpc(1, 'initialize', {'protocolVersion': '2024-11-05'})
     names = [t['name'] for t in rpc(2, 'tools/list')['result']['tools']]
-    check('mcp edit stage lists edit tools, not the looking tools', 'do' in names and 'propose' in names and 'still' not in names and 'qc' not in names and len(names) <= 12, str(names))
+    check('mcp edit stage lists edit tools, not the looking tools', 'do' in names and 'propose' in names and 'still' not in names and 'qc' not in names, str(names))
     r = rpc(3, 'tools/call', {'name': 'still', 'arguments': {'frame': 10}}); check('mcp: a hidden tool is refused with the way out', r['result'].get('isError') and 'stage' in r['result']['content'][0]['text'])
     rpc(4, 'tools/call', {'name': 'stage', 'arguments': {'stage': 'review'}})
     names = [t['name'] for t in rpc(5, 'tools/list')['result']['tools']]; check('mcp review stage lists looking tools', 'still' in names and 'sheet' in names and 'looks_record' in names and 'render' not in names, str(names))

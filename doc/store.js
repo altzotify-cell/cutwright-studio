@@ -14,6 +14,7 @@ const fs = require('fs');
 const path = require('path');
 const M = require('./model');
 const { COMMANDS, fmtT, plural } = require('./commands');
+const { writeAtomic } = require('./atomic');
 const { DocError } = M;
 
 const ACTORS = ['user', 'agent'];
@@ -22,12 +23,6 @@ const PROPOSABLE = Object.keys(COMMANDS).filter((n) => !['lock', 'unlock'].inclu
 const KEEP_SNAPS = 300, KEEP_UNDO = 200, JOURNAL_MAX = 5000, JOURNAL_KEEP = 3000;
 
 const readRaw = (p, fb) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return fb; } };
-function writeAtomic(p, text) {
-  fs.mkdirSync(path.dirname(p), { recursive: true });
-  const tmp = `${p}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, text);
-  fs.renameSync(tmp, p);
-}
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
 module.exports = function createStore({ migrate } = {}) {

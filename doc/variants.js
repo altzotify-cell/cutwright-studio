@@ -51,10 +51,8 @@ function create(project, store, { name, width, height, reframe }, HttpError) {
   }
   const main = readJson(path.join(project, 'project.json')) || {};
   const dir = path.join(variantsDir(project), id);
-  fs.mkdirSync(dir, { recursive: true });
-  const tmp = path.join(dir, 'project.json.tmp');
-  fs.writeFileSync(tmp, JSON.stringify({ name: nm, width: w, height: h, fps: main.fps || 30, variantOf: 'main', timeline: M.repair(doc) }, null, 2));
-  fs.renameSync(tmp, path.join(dir, 'project.json'));
+  const { writeAtomic } = require('./atomic');
+  writeAtomic(path.join(dir, 'project.json'), JSON.stringify({ name: nm, width: w, height: h, fps: main.fps || 30, variantOf: 'main', timeline: M.repair(doc) }, null, 2));
   return { id, name: nm, width: w, height: h };
 }
 

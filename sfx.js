@@ -45,12 +45,10 @@ module.exports = function initSfx(ctx) {
     catch { cache = { version: 1, sounds: [] }; }
     return cache;
   };
+  const { writeAtomic } = require('./doc/atomic');
   const writeCatalog = (c) => {
     cache = c;
-    fs.mkdirSync(root(), { recursive: true });
-    const tmp = catalogFile() + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(c, null, 2));
-    fs.renameSync(tmp, catalogFile());
+    writeAtomic(catalogFile(), JSON.stringify(c, null, 2));
     try { fs.writeFileSync(path.join(root(), 'SOUNDS.md'), llmText({ forFile: true })); } catch { /* best effort */ }
   };
   const listSounds = () => readCatalog().sounds;
@@ -555,7 +553,7 @@ module.exports = function initSfx(ctx) {
   api['POST /api/sfx/add-track'] = async (req) => { addTrack(await readJson(req)); return { ok: true }; };
   api['POST /api/sfx/cue'] = async (req) => { editCue(await readJson(req)); return { ok: true }; };
 
-  function placeSfxClip(tlDir, sound, opts = {}) {
+  function placeSfxClip(tlDir, sound, opts = {}, actor = 'user') {
     const store = ctx.doc.store;
     let doc = store.load(tlDir);
     const fps = store.fpsOf(tlDir);
@@ -575,7 +573,7 @@ module.exports = function initSfx(ctx) {
     }
     if (!trackId) {
       const sfxCount = doc.tracks.filter((t) => t.kind === 'audio' && /^sfx/i.test(t.name)).length;
-      const r = store.execute(tlDir, { command: 'add_track', args: { kind: 'audio', name: sfxCount ? `SFX ${sfxCount + 1}` : 'SFX' }, actor: 'user' });
+      const r = store.execute(tlDir, { command: 'add_track', args: { kind: 'audio', name: sfxCount ? `SFX ${sfxCount + 1}` : 'SFX' }, actor });
       trackId = r.result.trackId;
       doc = store.load(tlDir);
     }
@@ -587,7 +585,7 @@ module.exports = function initSfx(ctx) {
     if (opts.fadeIn > 0) clipProps.fadeIn = Math.min(30, Number(opts.fadeIn));
     if (opts.fadeOut > 0) clipProps.fadeOut = Math.min(30, Number(opts.fadeOut));
     cmds.push({ command: 'add_clip', args: { type: 'sfx', trackId, assetId, name: sound.name || sound.id, start, duration: dur, volume, snap: false, ...(Object.keys(clipProps).length ? { props: clipProps } : {}) } });
-    const res = store.execute(tlDir, { command: 'batch', args: { commands: cmds }, actor: 'user' });
+    const res = store.execute(tlDir, { command: 'batch', args: { commands: cmds }, actor });
     const clipRes = res.result[res.result.length - 1];
     return { clipId: clipRes.clipId, assetId, trackId, rev: res.rev };
   }
@@ -601,7 +599,8 @@ module.exports = function initSfx(ctx) {
     if (!sound) throw new HttpError(404, `No SFX sound "${id}" in the library.`);
     const tlId = (b && typeof b.timeline === 'string' && b.timeline) || 'main';
     const tlDir = ctx.doc.variants.resolve(ctx.PROJECT, tlId, HttpError);
-    const out = placeSfxClip(tlDir, sound, b);
+    const actor = ctx.doc.checkAgentEdit ? ctx.doc.checkAgentEdit(req, b, tlDir) : 'user';
+    const out = placeSfxClip(tlDir, sound, b, actor);
     sse('doc', { timeline: tlId, rev: out.rev });
     sse('assets', {});
     return { ok: true, ...out };
@@ -612,13 +611,14 @@ module.exports = function initSfx(ctx) {
     const b = await readJson(req);
     const tlId = (b && typeof b.timeline === 'string' && b.timeline) || 'main';
     const tlDir = ctx.doc.variants.resolve(ctx.PROJECT, tlId, HttpError);
+    const actor = ctx.doc.checkAgentEdit ? ctx.doc.checkAgentEdit(req, b, tlDir) : 'user';
     const cues = collectCues().filter((c) => c.id && (!b.composition || c.composition === b.composition));
     if (!cues.length) throw new HttpError(400, 'No SFX cues with library sounds found in compositions.');
     let placed = 0, lastRev = 0;
     for (const c of cues) {
       const sound = find(c.id);
       if (!sound) continue;
-      const out = placeSfxClip(tlDir, sound, { start: c.at || 0, volume: c.vol !== undefined ? c.vol : 0.85 });
+      const out = placeSfxClip(tlDir, sound, { start: c.at || 0, volume: c.vol !== undefined ? c.vol : 0.85 }, actor);
       lastRev = out.rev;
       placed++;
     }

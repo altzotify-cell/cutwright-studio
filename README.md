@@ -65,7 +65,7 @@ Studio must be running (`START.bat` / `node server.js`). You can connect any cod
 
 ### Option A: MCP Server (`cli/mcp.js`)
 
-The stdio MCP server exposes staged tools (`plan`, `edit`, `review`, `render`, `all`) so models stay focused, and returns `still` / `sheet` / `diff` PNGs directly to vision-capable models.
+The stdio MCP server exposes **all tools by default** (`CUTWRIGHT_STAGE=all`) — covering projects, templates, footage/transcripts, timeline command schemas & edits, SFX/music/voice audio tracks, review stops, stills/sheets/diffs (returned directly as images), and rendering/QC. Optional narrower stages (`plan`, `edit`, `review`, `render`) remain available via `CUTWRIGHT_STAGE` or the `stage` tool.
 
 #### Cline (Add MCP Server UI)
 Open **Customize → Installed → + Add MCP Server** and fill in:
@@ -75,7 +75,7 @@ Open **Customize → Installed → + Add MCP Server** and fill in:
 - **Args:** `C:\path\to\cutwright-studio\cli\mcp.js`
 - **Environment variables** *(optional)*:
   - `CUTWRIGHT_URL` = `http://localhost:3333`
-  - `CUTWRIGHT_STAGE` = `edit` *(or `plan`, `review`, `render`, `all`)*
+  - `CUTWRIGHT_STAGE` = `all` *(default; optional: `plan`, `edit`, `review`, `render`)*
 
 #### Claude Code
 ```powershell
@@ -90,8 +90,7 @@ claude mcp add cutwright -- node "C:\path\to\cutwright-studio\cli\mcp.js"
       "command": "node",
       "args": ["C:\\path\\to\\cutwright-studio\\cli\\mcp.js"],
       "env": {
-        "CUTWRIGHT_URL": "http://localhost:3333",
-        "CUTWRIGHT_STAGE": "edit"
+        "CUTWRIGHT_URL": "http://localhost:3333"
       }
     }
   }
@@ -168,6 +167,9 @@ npm run test:footage    # Media import, proxies, waveforms & subtitle trust gate
 npm run test:audio      # Voice-caption binding, SFX, pronunciation, real FFmpeg ducking & loudnorm
 npm run test:templates  # Starter templates, agent briefs & blank project flow
 npm run test:fixup      # End-to-end scripted CLI + MCP flow (import -> transcript -> cut -> render -> QC)
+npm run test:polish     # Command schemas, project pinning, MCP/CLI templates & audio, atomic writes, render lock
+npm run test:api        # Cross-platform API sweep across every GET/POST route & security guard
+npm run test:all        # Cross-platform full test runner (runs all available suites)
 npm run build:ui        # Rebuild ui/dist/ after editing ui/src/
 ```
 

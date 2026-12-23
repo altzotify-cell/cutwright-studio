@@ -75,11 +75,9 @@ module.exports = function initFootage(ctx) {
     }
     return reg;
   }
+  const { writeAtomic } = require('../doc/atomic');
   function saveReg(dir, reg) {
-    fs.mkdirSync(root(dir), { recursive: true });
-    const tmp = regFile(dir) + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(reg));
-    fs.renameSync(tmp, regFile(dir));
+    writeAtomic(regFile(dir), JSON.stringify(reg));
   }
   /** Synchronous read-modify-write (Node is single threaded, so this cannot interleave). */
   function mutate(dir, fn) { const reg = loadReg(dir); const r = fn(reg); saveReg(dir, reg); return r; }

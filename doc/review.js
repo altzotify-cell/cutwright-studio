@@ -95,7 +95,8 @@ const file = (td) => path.join(td, '.agent', 'review.json');
 function read(td) {
   try { const s = JSON.parse(fs.readFileSync(file(td), 'utf8')); return { mode: MODES.includes(s.mode) ? s.mode : 'review', stops: s.stops || {}, tweaks: Array.isArray(s.tweaks) ? s.tweaks : [] }; } catch { return { mode: 'review', stops: {}, tweaks: [] }; }
 }
-function write(td, s) { fs.mkdirSync(path.dirname(file(td)), { recursive: true }); fs.writeFileSync(file(td), JSON.stringify(s, null, 1)); }
+const { writeAtomic } = require('./atomic');
+function write(td, s) { writeAtomic(file(td), JSON.stringify(s, null, 1)); }
 
 function status(td, tl, root) {
   const s = read(td), now = hashes(tl, root);

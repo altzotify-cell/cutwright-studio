@@ -64,6 +64,7 @@ module.exports = function initTemplates(ctx) {
     if (!t) throw new HttpError(404, `No template "${id}"`);
     const tlId = (b && typeof b.timeline === 'string' && b.timeline) || 'main';
     const tlDir = ctx.doc.variants.resolve(ctx.PROJECT, tlId, HttpError);
+    const actor = ctx.doc.checkAgentEdit ? ctx.doc.checkAgentEdit(req, b, tlDir) : 'user';
     const store = ctx.doc.store;
     const fps = store.fpsOf(tlDir);
     const doc = store.load(tlDir);
@@ -85,7 +86,7 @@ module.exports = function initTemplates(ctx) {
     }
     let rev = doc.rev;
     if (cmds.length) {
-      const res = store.execute(tlDir, { command: 'batch', args: { commands: cmds }, actor: 'user' });
+      const res = store.execute(tlDir, { command: 'batch', args: { commands: cmds }, actor });
       rev = res.rev;
     }
     fs.writeFileSync(path.join(ctx.PROJECT, 'AGENT_BRIEF.md'), t.brief);
