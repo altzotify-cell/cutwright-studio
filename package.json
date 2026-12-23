@@ -1,0 +1,33 @@
+{
+  "name": "cutwright-studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local video studio: a timeline editor the user and an AI agent both use on the same project. Built on Pastecut (altzotify).",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node tools/smoke.js",
+    "test:doc": "node tools/doc_test.js",
+    "test:review": "node tools/review_test.js",
+    "test:footage": "node tools/footage_test.js",
+    "test:relpath": "node tools/relpath_test.js",
+    "doctor": "node doctor.js",
+    "test:api": "node tools/api_sweep.js",
+    "test:flow": "node tools/flow_test.js",
+    "test:kit-render": "node tools/kit_render_test.js",
+    "test:all": "node tools/review_test.js && node tools/doc_test.js && node tools/relpath_test.js && node tools/footage_test.js && node tools/smoke.js && node tools/api_sweep.js && node tools/flow_test.js && node tools/kit_render_test.js && python3 tools/ui_clickthrough.py && python3 tools/editor_test.py && python3 tools/render_test.py && python3 tools/agent_test.py",
+    "test:ui": "python3 tools/ui_clickthrough.py",
+    "build:ui": "cd ui && npm install && npm run build",
+    "test:editor": "python3 tools/editor_test.py",
+    "test:studio": "python3 tools/studio_features_test.py",
+    "test:render": "python3 tools/render_test.py",
+    "test:agent": "python3 tools/agent_test.py"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "author": "altzotify (https://github.com/altzotify-cell)",
+  "homepage": "https://github.com/altzotify-cell",
+  "bin": {
+    "cutwright": "cli/cutwright.js"
+  }
+}

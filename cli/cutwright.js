@@ -1,0 +1,148 @@
+#!/usr/bin/env node
+'use strict';
+// cutwright: command line for an AI agent working on the same project as the user. Talks to the running Cutwright Studio.
+// Run `cutwright help`. Rules for agents: AGENT_RULES.md (or `cutwright rules`).
+const fs = require('fs');
+const path = require('path');
+const { makeClient, ApiError, normalizeRubric } = require('./client');
+
+const HELP = `cutwright: work on the same project as the user (Studio must be running; default http://localhost:3333)
+
+READ
+  summary                         the timeline as plain text (tracks, clips, locks, markers, comments, proposals)
+  assets [--all]                  the media library as text (ids to use as assetId)
+  changes <rev>                   what changed since revision <rev> (read this at the start of every turn)
+  commands                        the command names
+  still <frame> [--tag name]      frame N of the finished picture, as a PNG file (draft size). Look at the file it prints.
+  sheet [--from F --to T --count 12 --cols 4]   contact sheet of a range
+  diff <tagA> <tagB>              how two tagged stills differ (take "before" and "after" stills with --tag)
+  qc [--final] [--file name]      checks on the rendered mp4 of the current revision
+  render-plan [--final]           what a render would do, and the time estimate
+  cost                            how many looks, stills and checks this project has used
+
+EDIT (always as the agent; a clip the user touched is LOCKED: propose instead)
+  do <command> '<json args>' [--rev N] [--snap]   one command, e.g. do add_clip '{"trackId":"t1","type":"footage","assetId":"vid_1","start":0}'
+  batch '<json array of {command,args}>'          several commands, one revision, all or nothing
+  propose "<note>" '<json array of {command,args}>'   suggest; the user accepts or rejects
+  undo | redo                                      only your own latest change
+
+REVIEW (only the user approves and sets the mode)
+  review                                           mode and the four stops
+  review submit <cutlist|storyboard|plates|draft> "<note>"   ask the user to approve; then stop and wait
+  review sheet <cutlist|storyboard> [--page N]     numbered pictures and rows made from the timeline
+  tweak <commentId> [--no-pictures]                what changed since the user asked, with before/after pictures
+
+RENDER
+  render [--final] [--wait]       start a draft (default) or final render. --wait polls until done.
+  render-status
+
+LOOK AND FIX (budget 6 looks per scene, cap 10)
+  rubric                          the yes/no items
+  looks start <scene>             begin a loop for a scene (clip id or name)
+  looks record <scene> --frame N --rubric '<json|@file>' [--note ".."]
+                                  rate ALL items: {"on_picture":"yes: ...","layers":"no: only 2 layers", ...}
+  looks extend <scene> --reason "..."   2 more looks, up to the cap
+  looks status [scene]
+
+OTHER
+  rules                           print the agent rules
+Flags: --url http://host:port   --timeline <id>   --json (raw JSON)`;
+
+function parseArgs(argv) {
+  const pos = [], flags = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith('--')) { const k = a.slice(2); const n = argv[i + 1]; if (n !== undefined && !n.startsWith('--')) { flags[k] = n; i++; } else flags[k] = true; } else pos.push(a);
+  }
+  return { pos, flags };
+}
+const jsonArg = (s, what) => { if (s === undefined) throw new Error(`${what} is missing.`); try { return JSON.parse(s.startsWith('@') ? fs.readFileSync(s.slice(1), 'utf8') : s); } catch (e) { throw new Error(`${what} is not valid JSON (${e.message}). In PowerShell wrap it in single quotes or use @file.json.`); } };
+
+async function main(argv) {
+  const { pos, flags } = parseArgs(argv);
+  const cmd = pos[0] || 'help';
+  if (cmd === 'help' || flags.help) { console.log(HELP); return; }
+  if (cmd === 'rules') { console.log(fs.readFileSync(path.join(__dirname, '..', 'AGENT_RULES.md'), 'utf8')); return; }
+  const c = makeClient({ base: flags.url, timeline: flags.timeline && flags.timeline !== true ? flags.timeline : undefined });
+  const raw = !!flags.json;
+  const out = (j, text) => console.log(raw ? JSON.stringify(j, null, 2) : text);
+  const num = (v, name) => { if (v === undefined || v === true || !/^-?\d+$/.test(String(v))) throw new Error(`${name} must be a whole number.`); return Number(v); };
+  const sub = pos[1];
+
+  switch (cmd) {
+    case 'summary': { const j = await c.get('/api/agent/summary'); return out(j, j.text); }
+    case 'assets': { const j = await c.get('/api/assets/catalog', flags.all ? { all: 1 } : undefined); return out(j, j.text); }
+    case 'changes': { const j = await c.get('/api/doc/changes', { since: num(sub, 'revision') }); return out(j, j.text); }
+    case 'commands': { const j = await c.get('/api/doc/commands'); return out(j, `Commands: ${j.commands.join(', ')}\nYou may not use: lock, unlock, accept_proposal, reject_proposal (user only).`); }
+    case 'do': {
+      if (!sub) throw new Error('Usage: do <command> \'<json args>\'');
+      const args = pos[2] !== undefined ? jsonArg(pos[2], 'args') : {};
+      if (flags.snap && args.snap === undefined) args.snap = true;
+      const j = await c.post('/api/doc/command', { command: sub, args, actor: 'agent', ...(flags.rev !== undefined ? { expectedRev: num(flags.rev, '--rev') } : {}) });
+      return out(j, `r${j.rev}: ${j.summary}${j.result ? `\nresult: ${JSON.stringify(j.result)}` : ''}`);
+    }
+    case 'batch': { const list = jsonArg(sub, 'commands'); const j = await c.post('/api/doc/batch', { commands: list, actor: 'agent' }); return out(j, `r${j.rev}: ${j.summary}`); }
+    case 'propose': {
+      if (!sub) throw new Error('Usage: propose "<note>" \'<json commands>\'');
+      const j = await c.post('/api/doc/command', { command: 'propose', args: { note: sub, commands: jsonArg(pos[2], 'commands') }, actor: 'agent' });
+      return out(j, `r${j.rev}: ${j.summary}\nThe user will see it as ghost clips and can accept or reject it.`);
+    }
+    case 'undo': case 'redo': { const j = await c.post(`/api/doc/${cmd}`, { actor: 'agent' }); return out(j, `r${j.rev}: ${j.summary}`); }
+    case 'still': {
+      const j = await c.get('/api/agent/still', { frame: num(sub, 'frame'), tag: flags.tag === true ? undefined : flags.tag });
+      return out(j, `Frame ${j.frame} (${j.seconds}s), ${j.width}x${j.height}, revision ${j.rev}, ${j.ms} ms.\nLayers: ${j.layers.length ? j.layers.map((l) => `${l.type} ${l.clip}${l.name ? ` "${l.name}"` : ''} [${l.from}]`).join('; ') : 'none'}${j.texts.length ? `\nText: ${j.texts.map((t) => `${t.type} "${t.text}"`).join('; ')}` : ''}${j.warnings.length ? `\nWarnings: ${j.warnings.join(' ')}` : ''}\nIMAGE FILE: ${j.file}`);
+    }
+    case 'sheet': {
+      const j = await c.get('/api/agent/sheet', { from: flags.from, to: flags.to, count: flags.count, cols: flags.cols });
+      return out(j, `Contact sheet, ${j.cols}x${j.rows}, ${j.order}, revision ${j.rev}, ${j.ms} ms:\n${j.frames.map((f) => `  ${f.n}. frame ${f.frame} (${f.seconds}s): ${f.layers.join(', ') || 'nothing'}`).join('\n')}\nIMAGE FILE: ${j.file}`);
+    }
+    case 'diff': {
+      if (!sub || !pos[2]) throw new Error('Usage: diff <tagA> <tagB>');
+      const j = await c.get('/api/agent/diff', { a: sub, b: pos[2] });
+      return out(j, j.identical ? 'The two pictures are identical.' : `Changed: ${j.changedPercent}% of the picture, similarity ${j.ssim}${j.box ? `, inside the box x ${j.box.x1}-${j.box.x2}, y ${j.box.y1}-${j.box.y2}` : ''}.\nDIFF IMAGE FILE: ${j.file}`);
+    }
+    case 'qc': { const j = await c.get('/api/agent/qc', { draft: flags.final ? 0 : 1, file: flags.file === true ? undefined : flags.file }); return out(j, `Checks on ${j.file} (revision ${j.rev}): ${j.failed} failed, ${j.warned} warning(s)\n${j.text}`); }
+    case 'render-plan': { const j = await c.get('/api/timeline-render/plan', { draft: flags.final ? 0 : 1 }); return out(j, `${j.ok ? 'OK' : 'Cannot render'}: ${j.width}x${j.height}, ${j.seconds}s, ${j.laneA} footage + ${j.laneB} scene/overlay clip(s), about ${j.estimate.seconds}s (${j.estimate.cached} cached, ${j.estimate.toRender} to render; ${j.estimate.basis}).${j.errors.length ? `\nErrors: ${j.errors.join(' ')}` : ''}${j.warnings.length ? `\nWarnings: ${j.warnings.join(' ')}` : ''}`); }
+    case 'tweak': {
+      const j = await c.get('/api/agent/tweak', { id: sub, pictures: flags['no-pictures'] ? 0 : undefined });
+      return out(j, [`Request ${j.commentId}: "${j.text}" (asked at revision ${j.sinceRev}, now ${j.rev})`, ...(j.changes.length ? j.changes : ['No changes yet.']), ...j.pictures.map((p) => `frame ${p.frame}: before ${p.before || 'none'}  after ${p.after || 'none'}`), ...j.notes].join('\n'));
+    }
+    case 'review': {
+      if (sub === 'sheet') { const j = await c.get('/api/agent/stopsheet', { stop: pos[2], page: flags.page }); return out(j, `${j.text}${j.file ? `\nSheet: ${j.file}` : ''}`); }
+      const j = sub === 'submit' ? await c.post('/api/doc/review/submit', { stop: pos[2], note: pos[3] }) : await c.get('/api/doc/review');
+      return out(j, `Mode: ${j.mode}\n${j.stops.map((s) => `  ${s.name}: ${s.state}`).join('\n')}`);
+    }
+    case 'render': {
+      const j = await c.post('/api/timeline-render/start', { draft: !flags.final });
+      if (!flags.wait) return out(j, `Started ${j.draft ? 'draft' : 'final'} render of revision ${j.rev} (about ${j.estimate.seconds}s). Check: render-status`);
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 2000));
+        const s = await c.get('/api/timeline-render/status');
+        if (s.state === 'running') { process.stderr.write(`\r${s.phase || ''} ${Math.round((s.progress || 0) * 100)}%   `); continue; }
+        process.stderr.write('\n');
+        if (s.state !== 'done') throw new Error(`Render ${s.state}: ${s.error || ''}`);
+        return out(s, `Done: ${s.file} (revision ${s.rev}).`);
+      }
+    }
+    case 'render-status': { const s = await c.get('/api/timeline-render/status'); return out(s, s.state === 'running' ? `Running: ${s.phase} ${Math.round((s.progress || 0) * 100)}% (step ${s.step}/${s.steps})` : s.state ? `${s.state}${s.file ? `: ${s.file}` : ''}${s.error ? ` (${s.error})` : ''}` : 'No render yet.'); }
+    case 'rubric': { const j = await c.get('/api/agent/rubric'); return out(j, `${j.how}\nBudget ${j.budget} looks per scene, cap ${j.cap}.\n${j.items.map((i) => `  ${i.id}: ${i.q}`).join('\n')}`); }
+    case 'cost': { const j = await c.get('/api/agent/cost'); return out(j, Object.keys(j.tools).length ? Object.entries(j.tools).map(([k, v]) => `${k}: ${v.calls} call(s), ${v.seconds}s`).join('\n') : 'Nothing used yet.'); }
+    case 'looks': {
+      const scene = pos[2];
+      if (sub === 'status') { const j = await c.get('/api/agent/looks', scene ? { scene } : undefined); return out(j, j.scenes ? (j.scenes.map((s) => `${s.scene}: ${s.used}/${s.budget} looks, ${s.state}`).join('\n') || 'No loops yet.') : `${j.scene}: ${j.used}/${j.budget} looks used, ${j.left} left, ${j.state}${(j.looks || []).map((l) => `\n  look ${l.n} frame ${l.frame}: ${l.passed ? 'passed' : `failing ${l.failing.map((f) => f.item).join(', ')}`}`).join('')}`); }
+      if (!scene) throw new Error('Usage: looks <start|record|extend|status> <scene> ...');
+      if (sub === 'start') { const j = await c.post('/api/agent/looks/start', { scene }); return out(j, `Loop started for ${j.scene}: ${j.budget} looks.\n${j.next}`); }
+      if (sub === 'extend') { const j = await c.post('/api/agent/looks/extend', { scene, reason: flags.reason === true ? '' : flags.reason }); return out(j, `Budget is now ${j.budget} (cap ${j.cap}); ${j.left} left.`); }
+      if (sub === 'record') {
+        const j = await c.post('/api/agent/looks/record', { scene, frame: num(flags.frame, '--frame'), rubric: normalizeRubric(jsonArg(flags.rubric === true ? undefined : flags.rubric, '--rubric')), note: flags.note === true ? '' : flags.note, ...(flags.timeline && flags.timeline !== true ? { timeline: flags.timeline } : {}) });
+        return out(j, `${j.passed ? 'PASSED' : 'NOT YET'}: look ${j.used}/${j.budget} for ${j.scene}.\n${j.failing.map((f) => `  fails ${f.item}: ${f.reason}`).join('\n')}${j.failing.length ? '\n' : ''}${j.next}`);
+      }
+      throw new Error('Usage: looks <start|record|extend|status> <scene> ...');
+    }
+    default: throw new Error(`Unknown command "${cmd}". Run: cutwright help`);
+  }
+}
+main(process.argv.slice(2)).catch((e) => {
+  console.error(e instanceof ApiError ? `Error${e.code ? ` (${e.code})` : ''}: ${e.message}${e.code === 'locked' ? '\nThe user edited this by hand. Use propose instead of do.' : ''}${e.code === 'conflict' ? '\nThe project changed since you read it. Run: changes <rev> and try again.' : ''}` : `Error: ${e.message}`);
+  process.exit(1);
+});
