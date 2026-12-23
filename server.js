@@ -35,7 +35,7 @@ const PORT = Number(process.env.PORT) || 3333;
 const STUDIO_PORT = Number(process.env.STUDIO_PORT) || 3123;
 let studioPort = STUDIO_PORT; // may move to a free port at start
 const IS_WIN = process.platform === 'win32';
-const BUILD = 32; // bump together with WEB_BUILD in web/app.js so the page can detect a stale server
+const BUILD = 33; // bump together with WEB_BUILD in web/app.js so the page can detect a stale server
 
 /* ------------------------------------------------------------------ */
 /* small utils                                                         */
@@ -1848,6 +1848,7 @@ server.on('error', (e) => {
 /* ---- optional modules: Voice + Export. Never touched unless the user opens those tabs. ---- */
 const ctx = {
   api, log, sse, emitStatus, HttpError, readJson, ROOT, ENGINE, LIBRARY: pm.LIBRARY, startJob, jobs, killTree, openInOs, snapshot,
+  pm, switchProject, projectsState,
   remotionCmd, publicDirArg, hasDeps, genRegistry, glFlag, q, busyRender: () => !!(renderQueue || renderPostprocessing),
   media: require('./media')(() => ENGINE),
   statusHooks: [], promptHooks: [], onShutdown: [], projectHooks: [], mediaDirs: {},
@@ -1882,6 +1883,8 @@ try { require('./agent')(ctx); }
 catch (e) { console.error('Agent tools module failed to load (Cutwright Studio still works without it):', e); }
 try { require('./sfx')(ctx); }
 catch (e) { console.error('Optional SFX module failed to load (Cutwright Studio still works without it):', e); }
+try { require('./templates')(ctx); }
+catch (e) { console.error('Templates module failed to load (Cutwright Studio still works without it):', e); }
 
 function runShutdownHooks() {
   for (const f of ctx.onShutdown) { try { f(); } catch { /* ignore */ } }

@@ -29,7 +29,7 @@ if (fs.existsSync(path.join(SRC, 'engine', 'node_modules'))) {
 fs.rmSync(path.join(work, 'legacy'), { recursive: true, force: true });
 
 const routes = new Set();
-for (const f of ['server.js', 'projects.js', 'voice.js', 'exports.js', 'music.js', 'sfx.js', 'sfx_url.js', 'doctor.js', 'doc/index.js', 'footage/index.js', 'render/index.js', 'render/export_doc.js', 'agent/index.js']) {
+for (const f of ['server.js', 'projects.js', 'voice.js', 'exports.js', 'music.js', 'sfx.js', 'sfx_url.js', 'doctor.js', 'doc/index.js', 'footage/index.js', 'render/index.js', 'render/export_doc.js', 'agent/index.js', 'templates/index.js']) {
   const t = fs.readFileSync(path.join(SRC, f), 'utf8');
   for (const m of t.matchAll(/api\['((?:GET|POST) [^']+)'\]/g)) routes.add(m[1]);
 }

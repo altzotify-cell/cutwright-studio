@@ -3,10 +3,11 @@
 const tc = (f, fps) => { const s = f / fps; const m = Math.floor(s / 60); const r = s - m * 60; return `${m}:${r < 10 ? '0' : ''}${r.toFixed(1)}`; };
 const span = (c, fps) => `${tc(c.start, fps)} to ${tc(c.start + c.duration, fps)} (frames ${c.start}-${c.start + c.duration})`;
 
-function summarize({ doc, fps, project = {}, timeline = 'main', otherTimelines = [] }) {
+function summarize({ doc, fps, project = {}, timeline = 'main', otherTimelines = [], brief = '' }) {
   const L = [];
   const frames = doc.clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0);
   L.push(`Project "${project.name || 'untitled'}"${timeline !== 'main' ? ` (version ${timeline})` : ''}: ${project.width || '?'}x${project.height || '?'} at ${fps} fps, ${tc(frames, fps)} long (${frames} frames), revision ${doc.rev}.`);
+  if (project.templateId) L.push(`Template: ${project.templateId} (see AGENT_BRIEF.md for full brief).`);
   if (otherTimelines.length) L.push(`Other timelines: ${otherTimelines.join(', ')}.`);
   const s = doc.settings || {};
   L.push(`Settings: ripple ${s.ripple ? 'on' : 'off'}, snapping ${s.snap === false ? 'off' : 'on'} for the user (agent snaps only with snap:true), auto-lock of the user's edits ${s.autoLock === false ? 'off' : 'on'}.`);
@@ -50,6 +51,7 @@ function summarize({ doc, fps, project = {}, timeline = 'main', otherTimelines =
   if (open.length) L.push(`Open comments: ${open.map((c) => `${c.id} at ${tc(c.frame, fps)} by ${c.author}: "${String(c.text).slice(0, 120)}"`).join('; ')}.`);
   const pend = (doc.proposals || []).filter((p) => p.status === 'pending');
   if (pend.length) L.push(`Waiting for the user to accept or reject: ${pend.map((p) => `${p.id} "${p.note}" (${p.commands.length} command(s))`).join('; ')}.`);
+  if (brief) L.push(`\nAgent brief (AGENT_BRIEF.md):\n${brief}`);
   return L.join('\n');
 }
 module.exports = { summarize, tc };

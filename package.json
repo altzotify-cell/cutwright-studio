@@ -8,6 +8,7 @@
     "test": "node tools/smoke.js",
     "test:doc": "node tools/doc_test.js",
     "test:audio": "node tools/audio_tracks_test.js",
+    "test:templates": "node tools/templates_test.js",
     "test:review": "node tools/review_test.js",
     "test:footage": "node tools/footage_test.js",
     "test:relpath": "node tools/relpath_test.js",

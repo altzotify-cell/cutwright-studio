@@ -58,7 +58,9 @@ module.exports = function initAgent(ctx) {
     const dir = need(); const td = tdir(dir, url); const doc = store().load(td); const fps = store().fpsOf(td);
     const proj = readJ(path.join(td, 'project.json'), {});
     const others = ctx.doc.variants.list(dir).map((t) => t.id).filter((x) => x !== tid(url));
-    return { ok: true, rev: doc.rev, fps, frames: doc.clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0), text: summarize({ doc, fps, project: proj, timeline: tid(url), otherTimelines: others }) };
+    let brief = '';
+    try { const bf = path.join(dir, 'AGENT_BRIEF.md'); if (fs.existsSync(bf)) brief = fs.readFileSync(bf, 'utf8').trim(); } catch { /* ignore */ }
+    return { ok: true, rev: doc.rev, fps, frames: doc.clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0), text: summarize({ doc, fps, project: proj, timeline: tid(url), otherTimelines: others, brief }) };
   };
 
   api['GET /api/agent/still'] = async (req, res, url) => {

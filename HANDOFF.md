@@ -4,7 +4,16 @@
 > Start every chat with: **"Read gameplan.md and HANDOFF.md, then start Phase X."** Attach the latest Cutwright zip, `gameplan.md`, `HANDOFF.md`.
 
 ## 1. Status
-- **Build 32**. **Phase 7 done** (Must + Should + Could). 2026-12-23. Next: Phase 8.
+- **Build 33**. **Phase 8 done** (Must + Should; all gameplan Phases 0–8 complete). 2026-12-23.
+
+## 1u. What changed (Phase 8, build 33)
+- **Four starter templates (`templates/starters.js`, `templates/index.js`):** **Movie Recap** (16:9), **Comic / Manga Recap** (16:9), **Stat Explainer** (16:9), and **Short-Form Clip** (9:16). Each produces a schema-repaired timeline document (tracks, starter title/scene/caption structure, beat markers, guidance comment) plus a full `AGENT_BRIEF.md`.
+- **Template API & Agent integration:** `GET /api/templates`, `GET /api/templates/get?id=`, `POST /api/templates/create` (creates project with timeline + `AGENT_BRIEF.md`), and `POST /api/templates/apply` (non-destructively adds tracks, beat markers, and `AGENT_BRIEF.md` to an existing project). `agent/index.js` and `agent/summary.js` surface `templateId` and `AGENT_BRIEF.md` automatically in `GET /api/agent/summary` / `cutwright summary`. Blank project creation (`POST /api/projects/create`) is never blocked.
+- **Non-blocking Templates picker & Guide polish:** Added `📋 Templates` button in [App.jsx](file:///c:/Users/user/Downloads/cutwright/cutwright-studio/ui/src/App.jsx) opening [TemplatesDialog.jsx](file:///c:/Users/user/Downloads/cutwright/cutwright-studio/ui/src/TemplatesDialog.jsx) (with "Create from template", "Apply to current project", and "New blank project"). Updated in-editor [Guide.jsx](file:///c:/Users/user/Downloads/cutwright/cutwright-studio/ui/src/Guide.jsx) and rewrote root [GUIDE.md](file:///c:/Users/user/Downloads/cutwright/cutwright-studio/GUIDE.md) for the complete Phases 0–8 studio. Added `templates/index.js` to `tools/api_sweep.js`.
+- **Contracts:** Optional `templateId` field on `project.json` and `AGENT_BRIEF.md` file in project folder; old projects load unchanged. New routes under `/api/templates*`.
+- **TESTED (Windows, Node v24.18.0, Python 3.11.9, FFmpeg 7.1):** `npm run test:templates` (4/4), `npm run test:audio` (7/7), `npm run test:doc` (57/57), `npm run test:review` (all passed), `npm run test:relpath` (OK), `cd ui && npm run build` (Vite clean).
+- **NOT TESTED:** Character rig import (Could tier — deferred to backlog); Playwright UI click-through; Remotion-dependent suites (`test:render`, `test:agent`).
+- **Windows pass:** Open `/studio/` > click **📋 Templates** in toolbar, inspect all 4 briefs, test "Create from template" and "New blank project", open **? Guide**.
 
 ## 1t. What changed (Phase 7, build 32)
 - **Voice segments as clips bound to captions:** `doc/model.js` & `doc/commands.js` gained optional `bindId` on clips (backward-compatible) and `$prev` batch binding. Moving, trimming, splitting (proportional word split), or deleting a `voice` clip automatically updates its bound `caption` clip (and undoes together). New `POST /api/voice/sync-timeline` places ready voice segments onto a `Voice` track + bound captions onto `Captions`.
@@ -145,7 +154,7 @@ No screen yet. Optional check with a real clip, in PowerShell:
 - Carried from Phase 0: `@kit` missing in customised configs (Doctor row), run `check_scenes.mjs` in safe apply, kit not yet in `prompts/PRIMER.md`, in-app Guide rewrite (Phase 8), voice workers (Phase 7), licence check of `@remotion/player`, `react-moveable`, waveform/timeline widgets and Remotion's own terms (Phase 3), port list for Phase 2+ in `legacy/cutwright-old/cutwright/`, voice setup on Python 3.14 unverified.
 
 ## 7. Next phase's first action
-Phase 8 (Templates shelf and polish): read `gameplan.md` Phase 8, `projects.js`, `ui/src/App.jsx`, `ui/src/Guide.jsx`, and `GUIDE.md`. Build four starter templates (movie recap, comic recap, stat explainer, short-form clip), each a document plus an agent brief, with a non-blocking template picker, cross-tab polish, and docs/GUIDE update.
+All planned phases (0–8) are complete! Next focus: Windows live verification pass across `/studio/` (Media, Audio, Templates, Notes/Review stops, Draft/Final render + Premiere/VideoPad export) and backlog items (character rig import, transcript-alignment QC, Remotion engine full `test:all` pass).
 
 ## 8. Backlog (added in Phase 5)
 - Transcript-alignment check (needs captions made from a trusted transcript, or voice clips from Phase 7).

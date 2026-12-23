@@ -5,8 +5,9 @@ import Dock, { PANELS, openPanels, showPanel, floatPanel, resetLayout } from './
 import ContextMenu from './ContextMenu.jsx';
 import Guide from './Guide.jsx';
 import RenderDialog from './RenderDialog.jsx';
+import TemplatesDialog from './TemplatesDialog.jsx';
 
-function Toolbar({ onRender }) {
+function Toolbar({ onRender, onTemplates }) {
   const doc = useS((s) => s.doc);
   const canUndo = useS((s) => s.canUndo), canRedo = useS((s) => s.canRedo);
   const zoom = useS((s) => s.zoom);
@@ -41,6 +42,7 @@ function Toolbar({ onRender }) {
       <input type="range" min="-2" max="5" step="0.05" value={Math.log2(zoom)} onChange={(e) => set({ zoom: 2 ** Number(e.target.value) })} style={{ width: 120 }} />
       <button onClick={() => { const end = timelineEnd(); const w = (document.querySelector('.tl-scroll')?.clientWidth || 900) - 200; if (end > 0) set({ zoom: clamp(w / end, 0.15, 40) }); }} title="Fit the whole timeline">Fit</button>
       <PanelsMenu />
+      <button onClick={onTemplates} title="Starter templates shelf (never required for blank projects)">📋 Templates</button>
       <button onClick={() => setGuide(true)} title="Guide and keyboard shortcuts (F1)">? Guide</button>
       <span className="dim rev">rev {rev}</span>
       <button className="primary" onClick={onRender} title="Render the timeline to a video file">🎬 Render</button>
@@ -89,6 +91,7 @@ export default function App() {
   const tst = useS((s) => s.toast);
   const doc = useS((s) => s.doc);
   const [showRender, setShowRender] = useState(false);
+  const [showTemplates, setShowTemplates] = useState(false);
 
   useEffect(() => { connect(); }, []);
   useEffect(() => {
@@ -124,12 +127,13 @@ export default function App() {
   const pending = doc ? doc.proposals.filter((p) => p.status === 'pending').length : 0;
   return (
     <div className="app">
-      <Toolbar onRender={() => { pause(); setShowRender(true); }} />
+      <Toolbar onRender={() => { pause(); setShowRender(true); }} onTemplates={() => { pause(); setShowTemplates(true); }} />
       {offline && <div className="banner">Lost contact with the Cutwright Studio server. Reconnecting… (is the black console window still open?)</div>}
       {!ready && !error && <div className="loading">Loading…</div>}
       {error && !ready && <div className="loading err">Could not load the project: {error}<br />Open this page from the running Cutwright Studio (http://localhost:3333/studio/).</div>}
       {ready && <div className="dock-host"><Dock pending={pending} /></div>}
       {showRender && <RenderDialog onClose={() => setShowRender(false)} />}
+      {showTemplates && <TemplatesDialog onClose={() => setShowTemplates(false)} />}
       <ContextMenu />
       <Guide />
       {tst && <div className={`toast ${tst.kind}`} key={tst.id}>{tst.text}</div>}

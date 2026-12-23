@@ -187,3 +187,12 @@ kbd { background: #101216; border: 1px solid #3a404c; border-bottom-width: 2px; 
 .eng-pill { margin-left: auto; font-size: 10px; padding: 1px 6px; border-radius: 9px; background: #2a2f3a; color: #9ca3af; }
 .eng-pill.ok { background: #143625; color: #4ade80; }
 .btn-link { font-size: 12px; color: #93c5fd; text-decoration: none; align-self: center; padding: 0 4px; }
+.tpl-modal { width: min(680px, 94vw); }
+.tpl-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 10px 0; }
+.tpl-card { text-align: left; padding: 10px; border-radius: 8px; border: 1px solid #2b3140; background: #161a23; cursor: pointer; display: flex; flex-direction: column; gap: 5px; }
+.tpl-card:hover { border-color: #4f6ca8; }
+.tpl-card.active { border-color: #60a5fa; background: #1c2436; }
+.tpl-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 13px; color: #fff; }
+.tpl-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.tpl-tags span { font-size: 10px; padding: 1px 6px; border-radius: 4px; background: rgba(255,255,255,.06); color: #9ca3af; }
+.tpl-brief { max-height: 170px; overflow-y: auto; white-space: pre-wrap; font-size: 11px; line-height: 1.45; background: #0f1219; border: 1px solid #262b36; border-radius: 6px; padding: 8px; margin: 4px 0 0; color: #cbd5e1; }

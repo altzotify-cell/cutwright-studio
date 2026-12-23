@@ -54,8 +54,22 @@ export default function Guide() {
         <h4>Panels</h4>
         <p>Drag a panel's tab to move it next to or on top of another panel. Drag the lines between panels to resize. Hold <K>Shift</K> while dragging a tab to make it float. The <b>Panels</b> menu in the toolbar brings back a closed panel or resets the layout. Your layout is remembered.</p>
 
+        <h4>Audio, Voice, SFX &amp; Music</h4>
+        <ul>
+          <li>Open the <b>Audio</b> tab (next to Media) to sync generated voice segments with <b>bound captions</b> (moving, trimming, splitting, or deleting a voice clip updates its caption automatically).</li>
+          <li>Use the <b>Pronunciation list</b> to respell tricky words for TTS only while keeping normal spelling in captions.</li>
+          <li>Load the 12 CC0 <b>Starter SFX</b> in one click, preview sounds, and drop SFX or Music clips at the playhead.</li>
+          <li><b>Music ducking:</b> Music clips automatically duck under voice clips (live in Preview and in renders). Tune ducking and fade in/out in the Inspector.</li>
+        </ul>
+
+        <h4>Review stops, Agent &amp; Templates</h4>
+        <ul>
+          <li><b>Notes panel:</b> Switch between <b>Manual</b>, <b>Review stops</b> (default), and <b>Autopilot</b>. Inspect Cut list &amp; Storyboard contact sheets, approve stops, or ask for a plain-language change and view before/after diffs.</li>
+          <li><b>📋 Templates:</b> Optional starter shelf (Movie Recap, Comic Recap, Stat Explainer, Short-Form 9:16) with tracks, beat markers, and an <code>AGENT_BRIEF.md</code>. Blank projects never require a template.</li>
+        </ul>
+
         <h4>Draft or Final?</h4>
-        <p>A <b>Draft</b> is small (720p), quick, and puts a number on each clip so you can say "clip 7 is too long". A <b>Final</b> is full size. Pieces that did not change are reused, so the second render is faster than the first.</p>
+        <p>A <b>Draft</b> is small (720p), quick, and puts a number on each clip so you can say "clip 7 is too long". A <b>Final</b> is full size and applies <b>−16 LUFS loudnorm</b> to the audio mix. Pieces that did not change are reused, so the second render is faster than the first.</p>
 
         <h4>When something goes wrong</h4>
         <ul>
