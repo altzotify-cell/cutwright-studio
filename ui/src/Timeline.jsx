@@ -72,6 +72,8 @@ function ClipView({ clip, track, live, zoom, fps, selected, locked, onDown, onEd
       {showWave && <div className="wavebox" style={{ height: showThumbs ? h * 0.38 : h }}><Wave url={asset.waveform.url} from={from} to={to} width={w} height={showThumbs ? h * 0.38 : h} color="rgba(255,255,255,.75)" /></div>}
       <div className="clip-label">
         {locked && <span className="lock" title="Locked: the agent cannot change this clip">🔒</span>}
+        {clip.bindId && <span className="lock" title={`Bound to ${clip.bindId}`}>🔗</span>}
+        {clip.type === 'music' && (!clip.props || clip.props.duck === undefined || clip.props.duck >= 0.5) && <span className="lock" title="Ducks automatically under voice">⬇</span>}
         <span>{clip.type === 'title' || clip.type === 'caption' ? (clip.text || clip.name) : (clip.name || clip.type)}</span>
         {clip.transition && clip.transition.type !== 'none' && <span className="tr" title={`Transition: ${clip.transition.type}`}>◢</span>}
       </div>

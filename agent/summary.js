@@ -32,9 +32,13 @@ function summarize({ doc, fps, project = {}, timeline = 'main', otherTimelines =
       if (c.in) bits.push(`source from frame ${c.in}`);
       if (c.speed && c.speed !== 1) bits.push(`speed ${c.speed}x`);
       if (c.volume !== undefined && c.volume !== 1 && t.kind !== 'video') bits.push(`volume ${c.volume}`);
+      if (c.bindId) bits.push(`bound to ${c.bindId}`);
       if (c.transition) bits.push(`transition in: ${c.transition.type} ${c.transition.frames} frames`);
       const p = c.props || {};
       const pb = []; if (p.x || p.y) pb.push(`offset ${p.x || 0},${p.y || 0}`); if (p.scale !== undefined && p.scale !== 1) pb.push(`scale ${p.scale}`); if (p.rotation) pb.push(`rotation ${p.rotation}`); if (p.opacity !== undefined && p.opacity < 1) pb.push(`opacity ${p.opacity}`); if (p.cover >= 0.5) pb.push('fills the frame');
+      if (c.type === 'music') pb.push(p.duck === 0 ? 'no ducking' : `ducks under voice to ${p.duckTo !== undefined ? p.duckTo : 0.25}`);
+      if (p.fadeIn > 0) pb.push(`fade in ${p.fadeIn}s`);
+      if (p.fadeOut > 0) pb.push(`fade out ${p.fadeOut}s`);
       if (pb.length) bits.push(pb.join(', '));
       if (doc.locks && doc.locks[c.id] !== undefined) bits.push('LOCKED (user edited it)');
       L.push(`    ${bits.join(' | ')}`);

@@ -29,14 +29,14 @@ function ClipVideo({ clip, url, muted, fps, fit }) {
 }
 
 /** Hidden audio element for an active audio-type clip. */
-function ClipAudio({ clip, url, muted, fps }) {
+function ClipAudio({ clip, url, muted, fps, duckFactor = 1 }) {
   const ref = useRef(null);
   const playhead = useS((s) => s.playhead);
   const playing = useS((s) => s.playing);
   useEffect(() => {
     const a = ref.current; if (!a) return;
     const want = srcTime(clip, playhead, fps);
-    a.muted = muted; a.volume = clamp(clip.volume, 0, 1); a.playbackRate = clamp(clip.speed, 0.0625, 16);
+    a.muted = muted; a.volume = clamp(clip.volume * duckFactor, 0, 1); a.playbackRate = clamp(clip.speed, 0.0625, 16);
     if (playing) {
       if (Math.abs(a.currentTime - want) > 0.3) { try { a.currentTime = want; } catch { /* not ready */ } }
       if (a.paused) a.play().catch(() => {});
@@ -44,7 +44,7 @@ function ClipAudio({ clip, url, muted, fps }) {
       if (!a.paused) a.pause();
       // only follow a scrub while paused, no sound
     }
-  }, [playhead, playing, muted, clip.in, clip.start, clip.speed, clip.volume, url]);
+  }, [playhead, playing, muted, duckFactor, clip.in, clip.start, clip.speed, clip.volume, url]);
   return <audio ref={ref} src={url} preload="auto" />;
 }
 
@@ -124,10 +124,11 @@ export default function Preview() {
     return a.proxy ? a.proxy.url : null;
   };
   const audioUrl = (c) => {
-    const a = assetOf(c.assetId);
+    const a = assetOf(c.assetId) || S.unmanaged.find((u) => u.id === c.assetId);
     if (!a) return null;
-    return a.audio || (a.proxy ? a.proxy.url : null);
+    return a.audio || a.url || (a.proxy ? a.proxy.url : null);
   };
+  const voiceActive = layers.audio.some(({ c, t }) => c.type === 'voice' && !t.muted);
 
   const commit = () => {
     const f = frame.current;
@@ -161,7 +162,12 @@ export default function Preview() {
               </div>
             );
           })}
-          {layers.audio.map(({ c, t }) => { const u = audioUrl(c); return u ? <ClipAudio key={c.id} clip={c} url={u} muted={t.muted} fps={fps} /> : null; })}
+          {layers.audio.map(({ c, t }) => {
+            const u = audioUrl(c);
+            const p = c.props || {};
+            const duckFactor = c.type === 'music' && voiceActive && (p.duck === undefined || p.duck >= 0.5) ? (p.duckTo === undefined ? 0.25 : p.duckTo) : 1;
+            return u ? <ClipAudio key={c.id} clip={c} url={u} muted={t.muted} fps={fps} duckFactor={duckFactor} /> : null;
+          })}
           {layers.visual.length === 0 && <div className="stage-hint">{doc.clips.length ? 'Nothing at this frame' : 'Drag footage from the Media bin to the timeline'}</div>}
           {layers.visual.filter(({ c }) => c.type === 'footage').length === 0 && null}
         </div>

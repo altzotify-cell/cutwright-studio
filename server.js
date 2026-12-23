@@ -35,7 +35,7 @@ const PORT = Number(process.env.PORT) || 3333;
 const STUDIO_PORT = Number(process.env.STUDIO_PORT) || 3123;
 let studioPort = STUDIO_PORT; // may move to a free port at start
 const IS_WIN = process.platform === 'win32';
-const BUILD = 31; // bump together with WEB_BUILD in web/app.js so the page can detect a stale server
+const BUILD = 32; // bump together with WEB_BUILD in web/app.js so the page can detect a stale server
 
 /* ------------------------------------------------------------------ */
 /* small utils                                                         */

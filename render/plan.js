@@ -62,6 +62,35 @@ function tempoChain(speed) {
   return out.map((v) => `atempo=${v.toFixed(6)}`).join(',');
 }
 
+/** Merge [startSec, endSec] voice intervals that overlap or sit within `gap` seconds of each other. */
+function mergeIntervals(intervals, gap = 0.4) {
+  if (!intervals || !intervals.length) return [];
+  const sorted = intervals
+    .filter((x) => Array.isArray(x) && Number.isFinite(x[0]) && Number.isFinite(x[1]) && x[1] > x[0])
+    .map(([s, e]) => [Math.max(0, s), e])
+    .sort((a, b) => a[0] - b[0]);
+  if (!sorted.length) return [];
+  const out = [[sorted[0][0], sorted[0][1]]];
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = out[out.length - 1];
+    if (sorted[i][0] <= prev[1] + gap) prev[1] = Math.max(prev[1], sorted[i][1]);
+    else out.push([sorted[i][0], sorted[i][1]]);
+  }
+  return out;
+}
+
+/** Smooth ffmpeg volume expression (timeline time `t` in seconds) that ducks to `duckTo` during voice intervals. */
+function duckExpr(intervals, duckTo = 0.25, attack = 0.15, release = 0.35) {
+  const dt = Math.max(0.05, Math.min(1, Number(duckTo) || 0.25));
+  if (!intervals || !intervals.length || dt >= 0.999) return '1';
+  const f = (v) => String(Math.round(v * 1000) / 1000);
+  const terms = intervals.slice(0, 80).map(([s, e]) =>
+    `min(clip((t-${f(s - attack)})/${f(attack)},0,1),clip((${f(e + release)}-t)/${f(release)},0,1))`
+  );
+  const sum = terms.length === 1 ? terms[0] : `min(1,${terms.join('+')})`;
+  return `1-${f(1 - dt)}*${sum}`;
+}
+
 /**
  * doc: the timeline. resolveAsset(id, draft) -> { path, exists, fp, isProxy, hasAudio } | null.
  * compInfo(sceneId) -> { id, durationInFrames, hash } | null.  sharedHash: hash of the project's shared source files.
@@ -107,7 +136,7 @@ function buildPlan({ doc, fps, projW, projH, draft, resolveAsset, compInfo, shar
           ? { v: SEG_VERSION, kind: 'img', fp: a.fp, frames: c.duration, width, height, fps, draft, ...fit }
           : { v: SEG_VERSION, kind: 'seg', fp: a.fp, inFrame: c.in, frames: c.duration, speed: c.speed, width, height, fps, draft, ...fit };
         layers.push({ clip: c, lane: 'A', kind: c.type, key: sha(spec), src: a.path, inSec: c.in / fps, speed: c.speed, frames: c.duration, rendered: c.duration, prefix: 'seg', ext: 'mp4', alpha: false, cover, focusX, label });
-        if (a.hasAudio && c.type === 'footage' && !mutedOf.get(c.trackId)) audio.push({ clip: c, src: a.audioPath || a.path, inSec: c.in / fps, speed: c.speed, volume: c.volume, label });
+        if (a.hasAudio && c.type === 'footage' && !mutedOf.get(c.trackId)) audio.push({ clip: c, type: c.type, props: c.props || {}, src: a.audioPath || a.path, inSec: c.in / fps, speed: c.speed, volume: c.volume, label });
         used.add(c.assetId);
       } else if (c.type === 'scene' || c.type === 'overlay') {
         const info = c.scene ? compInfo(c.scene) : null;
@@ -126,7 +155,7 @@ function buildPlan({ doc, fps, projW, projH, draft, resolveAsset, compInfo, shar
       if (!a) { errors.push(`${label}: the file is not in the library.`); continue; }
       if (!a.exists) { errors.push(missingMsg(label, a)); continue; }
       if (!a.hasAudio) { warnings.push(`${label}: this file has no audio. Skipped.`); continue; }
-      if (!mutedOf.get(c.trackId)) audio.push({ clip: c, src: a.audioPath || a.path, inSec: c.in / fps, speed: c.speed, volume: c.volume, label });
+      if (!mutedOf.get(c.trackId)) audio.push({ clip: c, type: c.type, props: c.props || {}, src: a.audioPath || a.path, inSec: c.in / fps, speed: c.speed, volume: c.volume, label });
     }
   }
   if (!frames) errors.push('The timeline is empty. Add a clip first.');
@@ -136,9 +165,14 @@ function buildPlan({ doc, fps, projW, projH, draft, resolveAsset, compInfo, shar
   if (draft) {
     layers.filter((l) => l.kind === 'footage' || l.kind === 'scene').sort((a, b) => a.clip.start - b.clip.start).forEach((l, i) => beats.push({ n: i + 1, start: l.clip.start, duration: l.clip.duration, name: l.clip.name }));
   }
+  const voiceIntervals = mergeIntervals(
+    audio.filter((a) => a.type === 'voice').map((a) => [a.clip.start / fps, (a.clip.start + a.clip.duration) / fps]),
+    0.4
+  );
+  const loudnorm = !draft && audio.length > 0 ? { I: -16, TP: -1.5, LRA: 11 } : null;
   const ass = texts.length || beats.length ? buildAss({ texts, beats, width, height, fps, k }) : '';
   const assHash = ass ? sha(ass) : '';
-  return { width, height, fps, frames, draft, k, layers, texts, audio, beats, ass, assHash, warnings, errors, usedAssets: [...used] };
+  return { width, height, fps, frames, draft, k, layers, texts, audio, voiceIntervals, loudnorm, beats, ass, assHash, warnings, errors, usedAssets: [...used] };
 }
 
-module.exports = { buildPlan, buildAss, tempoChain, dims, identity, sha, even };
+module.exports = { buildPlan, buildAss, tempoChain, mergeIntervals, duckExpr, dims, identity, sha, even };

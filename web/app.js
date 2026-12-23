@@ -3,7 +3,7 @@
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-const WEB_BUILD = 31; // must match BUILD in server.js
+const WEB_BUILD = 32; // must match BUILD in server.js
 const state = { status: null, files: [], compositions: [], assets: [], parsed: null, renders: [] };
 
 /* ---------- helpers ---------- */

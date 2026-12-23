@@ -594,8 +594,26 @@ module.exports = function initFootage(ctx) {
     const doc = store().load(dir);
     const all = url.searchParams.get('all') === '1';
     const list = Object.values(loadReg(dir).assets).filter((e) => all || doc.assets[e.id]).map((e) => summary(dir, e, doc));
-    // assets registered in the timeline by other means (older projects, raw register_asset calls) have no files
-    const unmanaged = Object.values(doc.assets).filter((a) => !loadReg(dir).assets[a.id]).map((a) => ({ id: a.id, kind: a.kind, name: a.name, managed: false, durationFrames: a.durationFrames, path: a.path }));
+    // assets registered in the timeline by other means (voice, sfx, music, older projects, raw register_asset calls)
+    const mediaUrlFor = (p) => {
+      if (!p) return null;
+      const abs = path.isAbsolute(p) ? path.resolve(p) : path.resolve(dir, p);
+      const roots = [
+        [path.resolve(dir, 'public', 'audio'), '/media/audio/'],
+        [path.resolve(dir, 'public'), '/project-public/'],
+        [path.resolve(ctx.LIBRARY || path.join(ctx.ROOT, 'library'), 'sfx'), '/media/sfx/'],
+        [path.resolve(ctx.LIBRARY || path.join(ctx.ROOT, 'library'), 'music'), '/media/music/'],
+      ];
+      for (const [base, prefix] of roots) {
+        const rel = path.relative(base, abs);
+        if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return prefix + rel.split(path.sep).map(encodeURIComponent).join('/');
+      }
+      return null;
+    };
+    const unmanaged = Object.values(doc.assets).filter((a) => !loadReg(dir).assets[a.id]).map((a) => {
+      const url = mediaUrlFor(a.path);
+      return { id: a.id, kind: a.kind, name: a.name, managed: false, durationFrames: a.durationFrames, path: a.path, ...(url ? { url, audio: a.kind === 'audio' ? url : null } : {}) };
+    });
     return { assets: list, unmanaged, fps: projectFps(dir), queue: queue.length + slow.length + (working ? 1 : 0) };
   };
   /** Makes audio.m4a for an audio asset imported before the editor existed. Called by the timeline editor when a clip has no playable audio. */

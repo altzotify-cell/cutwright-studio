@@ -84,7 +84,7 @@ function str(v, name, max, { required = false } = {}) {
   return clean(v, max);
 }
 
-const PROP_RANGES = { x: [-100000, 100000], y: [-100000, 100000], scale: [0.01, 100], rotation: [-3600, 3600], opacity: [0, 1], cover: [0, 1], focusX: [0, 1] };
+const PROP_RANGES = { x: [-100000, 100000], y: [-100000, 100000], scale: [0.01, 100], rotation: [-3600, 3600], opacity: [0, 1], cover: [0, 1], focusX: [0, 1], duck: [0, 1], duckTo: [0.05, 1], fadeIn: [0, 30], fadeOut: [0, 30] };
 function cleanProps(p, name = 'props') {
   if (p === undefined || p === null) return {};
   if (typeof p !== 'object' || Array.isArray(p)) throw new DocError('bad_args', `${name} must be an object`);
@@ -182,6 +182,7 @@ function repair(raw) {
       speed: typeof c.speed === 'number' && c.speed >= 0.1 && c.speed <= 16 ? c.speed : 1,
       volume: typeof c.volume === 'number' && c.volume >= 0 && c.volume <= 4 ? c.volume : 1,
       text: clean(c.text, LIMITS.text), scene: /^[A-Za-z0-9_-]{1,80}$/.test(c.scene || '') ? c.scene : '',
+      bindId: /^[A-Za-z0-9_-]{1,60}$/.test(c.bindId || '') ? c.bindId : '',
       transition: tr, props,
     };
     doc.clips.push(clip);

@@ -555,6 +555,78 @@ module.exports = function initSfx(ctx) {
   api['POST /api/sfx/add-track'] = async (req) => { addTrack(await readJson(req)); return { ok: true }; };
   api['POST /api/sfx/cue'] = async (req) => { editCue(await readJson(req)); return { ok: true }; };
 
+  function placeSfxClip(tlDir, sound, opts = {}) {
+    const store = ctx.doc.store;
+    let doc = store.load(tlDir);
+    const fps = store.fpsOf(tlDir);
+    const full = path.join(root(), sound.file);
+    if (!fs.existsSync(full)) throw new HttpError(404, `SFX audio file is missing on disk (${sound.file}).`);
+    const dur = opts.duration !== undefined ? Math.max(1, Math.round(Number(opts.duration))) : Math.max(1, Math.round((sound.duration || 0.5) * fps));
+    const start = Math.max(0, Math.round(Number(opts.start || 0)));
+    const volume = opts.volume !== undefined ? Math.max(0, Math.min(4, Number(opts.volume))) : 0.85;
+    const assetId = 'sfx_' + String(sound.id).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 50);
+
+    const free = (tid) => !doc.clips.some((c) => c.trackId === tid && start < c.start + c.duration && c.start < start + dur);
+    let trackId = opts.trackId && doc.tracks.some((t) => t.id === opts.trackId && t.kind === 'audio') ? opts.trackId : null;
+    if (!trackId) {
+      const sfxT = doc.tracks.find((t) => t.kind === 'audio' && /^sfx/i.test(t.name) && free(t.id));
+      const anyT = doc.tracks.find((t) => t.kind === 'audio' && !/^voice$|^music$/i.test(t.name) && free(t.id));
+      trackId = (sfxT && sfxT.id) || (anyT && anyT.id) || null;
+    }
+    if (!trackId) {
+      const sfxCount = doc.tracks.filter((t) => t.kind === 'audio' && /^sfx/i.test(t.name)).length;
+      const r = store.execute(tlDir, { command: 'add_track', args: { kind: 'audio', name: sfxCount ? `SFX ${sfxCount + 1}` : 'SFX' }, actor: 'user' });
+      trackId = r.result.trackId;
+      doc = store.load(tlDir);
+    }
+    const cmds = [];
+    if (!doc.assets[assetId]) {
+      cmds.push({ command: 'register_asset', args: { id: assetId, kind: 'audio', name: sound.name || sound.id, durationFrames: Math.max(dur, Math.round((sound.duration || 0.5) * fps)), path: full, info: { seconds: sound.duration || 0.5, hasAudio: true, hasVideo: false } } });
+    }
+    const clipProps = {};
+    if (opts.fadeIn > 0) clipProps.fadeIn = Math.min(30, Number(opts.fadeIn));
+    if (opts.fadeOut > 0) clipProps.fadeOut = Math.min(30, Number(opts.fadeOut));
+    cmds.push({ command: 'add_clip', args: { type: 'sfx', trackId, assetId, name: sound.name || sound.id, start, duration: dur, volume, snap: false, ...(Object.keys(clipProps).length ? { props: clipProps } : {}) } });
+    const res = store.execute(tlDir, { command: 'batch', args: { commands: cmds }, actor: 'user' });
+    const clipRes = res.result[res.result.length - 1];
+    return { clipId: clipRes.clipId, assetId, trackId, rev: res.rev };
+  }
+
+  api['POST /api/sfx/add-clip'] = async (req) => {
+    if (!ctx.doc || !ctx.doc.store) throw new HttpError(503, 'The timeline document module is not loaded.');
+    const b = await readJson(req);
+    const id = String((b && (b.id || b.sfxId)) || '').trim();
+    if (!id) throw new HttpError(400, 'Give an SFX id.');
+    const sound = find(id);
+    if (!sound) throw new HttpError(404, `No SFX sound "${id}" in the library.`);
+    const tlId = (b && typeof b.timeline === 'string' && b.timeline) || 'main';
+    const tlDir = ctx.doc.variants.resolve(ctx.PROJECT, tlId, HttpError);
+    const out = placeSfxClip(tlDir, sound, b);
+    sse('doc', { timeline: tlId, rev: out.rev });
+    sse('assets', {});
+    return { ok: true, ...out };
+  };
+
+  api['POST /api/sfx/sync-timeline'] = async (req) => {
+    if (!ctx.doc || !ctx.doc.store) throw new HttpError(503, 'The timeline document module is not loaded.');
+    const b = await readJson(req);
+    const tlId = (b && typeof b.timeline === 'string' && b.timeline) || 'main';
+    const tlDir = ctx.doc.variants.resolve(ctx.PROJECT, tlId, HttpError);
+    const cues = collectCues().filter((c) => c.id && (!b.composition || c.composition === b.composition));
+    if (!cues.length) throw new HttpError(400, 'No SFX cues with library sounds found in compositions.');
+    let placed = 0, lastRev = 0;
+    for (const c of cues) {
+      const sound = find(c.id);
+      if (!sound) continue;
+      const out = placeSfxClip(tlDir, sound, { start: c.at || 0, volume: c.vol !== undefined ? c.vol : 0.85 });
+      lastRev = out.rev;
+      placed++;
+    }
+    sse('doc', { timeline: tlId, rev: lastRev });
+    sse('assets', {});
+    return { ok: true, count: placed, rev: lastRev };
+  };
+
   api['POST /api/sfx/starter'] = async () => { jobBusy(); await synth(); return { ok: true }; };
 
   /* Starter sounds are synthesized in plain JS (the bundled ffmpeg has no noise generator), so they work everywhere. */

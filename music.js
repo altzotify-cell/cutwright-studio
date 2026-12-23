@@ -355,6 +355,56 @@ module.exports = function initMusic(ctx) {
     return { ok: true };
   };
 
+  api['POST /api/music/add-clip'] = async (req) => {
+    if (!ctx.doc || !ctx.doc.store) throw new HttpError(503, 'The timeline document module is not loaded.');
+    const b = await readJson(req);
+    const id = String((b && (b.id || b.musicId)) || '').trim();
+    if (!id) throw new HttpError(400, 'Give a music track id.');
+    const track = find(id);
+    if (!track) throw new HttpError(404, `No music track "${id}" in the library.`);
+    const full = filePath(track);
+    if (!fs.existsSync(full)) throw new HttpError(404, `Music file is missing on disk (${track.file}).`);
+    const tlId = (b && typeof b.timeline === 'string' && b.timeline) || 'main';
+    const tlDir = ctx.doc.variants.resolve(ctx.PROJECT, tlId, HttpError);
+    const store = ctx.doc.store;
+    let doc = store.load(tlDir);
+    const fps = store.fpsOf(tlDir);
+    const assetFrames = Math.max(1, Math.round((track.duration || 30) * fps));
+    const tlEnd = doc.clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0);
+    const start = Math.max(0, Math.round(Number(b.start || 0)));
+    const wantDur = b.duration !== undefined ? Math.max(1, Math.round(Number(b.duration))) : (tlEnd > start ? Math.min(assetFrames, tlEnd - start) : assetFrames);
+    const dur = Math.min(assetFrames, Math.max(1, wantDur));
+    const volume = b.volume !== undefined ? Math.max(0, Math.min(4, Number(b.volume))) : 0.6;
+    const duck = b.duck === false || b.duck === 0 ? 0 : 1;
+    const duckTo = b.duckTo !== undefined ? Math.max(0.05, Math.min(1, Number(b.duckTo))) : 0.25;
+    const fadeIn = b.fadeIn !== undefined ? Math.max(0, Math.min(30, Number(b.fadeIn))) : 0.5;
+    const fadeOut = b.fadeOut !== undefined ? Math.max(0, Math.min(30, Number(b.fadeOut))) : 1.5;
+    const assetId = 'music_' + String(track.id).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 48);
+
+    const free = (tid) => !doc.clips.some((c) => c.trackId === tid && start < c.start + c.duration && c.start < start + dur);
+    let trackId = b.trackId && doc.tracks.some((t) => t.id === b.trackId && t.kind === 'audio') ? b.trackId : null;
+    if (!trackId) {
+      const mT = doc.tracks.find((t) => t.kind === 'audio' && /^music/i.test(t.name) && free(t.id));
+      trackId = (mT && mT.id) || null;
+    }
+    if (!trackId) {
+      const mCount = doc.tracks.filter((t) => t.kind === 'audio' && /^music/i.test(t.name)).length;
+      const r = store.execute(tlDir, { command: 'add_track', args: { kind: 'audio', name: mCount ? `Music ${mCount + 1}` : 'Music' }, actor: 'user' });
+      trackId = r.result.trackId;
+      doc = store.load(tlDir);
+    }
+    const cmds = [];
+    if (!doc.assets[assetId]) {
+      cmds.push({ command: 'register_asset', args: { id: assetId, kind: 'audio', name: track.name || track.id, durationFrames: assetFrames, path: full, info: { seconds: track.duration || 30, hasAudio: true, hasVideo: false } } });
+    }
+    cmds.push({ command: 'add_clip', args: { type: 'music', trackId, assetId, name: track.name || track.id, start, duration: dur, volume, snap: false, props: { duck, duckTo, fadeIn, fadeOut } } });
+    const res = store.execute(tlDir, { command: 'batch', args: { commands: cmds }, actor: 'user' });
+    const clipRes = res.result[res.result.length - 1];
+    sse('doc', { timeline: tlId, rev: res.rev });
+    sse('assets', {});
+    return { ok: true, clipId: clipRes.clipId, assetId, trackId, rev: res.rev };
+  };
+
   /* Prompt text for the LLM: the ids it may use and how to write the literal. Empty when there is no music. */
   function llmText() {
     const tracks = list();

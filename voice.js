@@ -891,6 +891,68 @@ module.exports = function initVoice(ctx) {
 
   api['POST /api/voice/build-full'] = async () => buildFull();
 
+  api['POST /api/voice/sync-timeline'] = async (req) => {
+    if (!ctx.doc || !ctx.doc.store) throw new HttpError(503, 'The timeline document module is not loaded.');
+    const b = await readJson(req);
+    const tlId = (b && typeof b.timeline === 'string' && b.timeline) || 'main';
+    const tlDir = ctx.doc.variants.resolve(ctx.PROJECT, tlId, HttpError);
+    const tl = timeline(loadProject(), loadManifest());
+    if (!tl.segments.length) throw new HttpError(400, 'No generated voice segments to sync yet. Generate voiceover first.');
+    let doc = ctx.doc.store.load(tlDir);
+    const fps = ctx.doc.store.fpsOf(tlDir);
+    const replace = b.replace !== false;
+    const withCaptions = b.captions !== false;
+
+    let voiceTrack = doc.tracks.find((t) => t.kind === 'audio' && /^voice$/i.test(t.name));
+    if (!voiceTrack) {
+      const r = ctx.doc.store.execute(tlDir, { command: 'add_track', args: { kind: 'audio', name: 'Voice' }, actor: 'user' });
+      voiceTrack = { id: r.result.trackId };
+      doc = ctx.doc.store.load(tlDir);
+    }
+    let capTrack = doc.tracks.find((t) => t.kind === 'caption');
+    if (withCaptions && !capTrack) {
+      const r = ctx.doc.store.execute(tlDir, { command: 'add_track', args: { kind: 'caption', name: 'Captions' }, actor: 'user' });
+      capTrack = { id: r.result.trackId };
+      doc = ctx.doc.store.load(tlDir);
+    }
+
+    const cmds = [];
+    if (replace) {
+      for (const c of doc.clips) {
+        if (c.trackId === voiceTrack.id && c.type === 'voice') cmds.push({ command: 'delete', args: { clipId: c.id, ripple: false } });
+      }
+    }
+    let prevEnd = 0;
+    const knownAssets = new Set(Object.keys(doc.assets));
+    let placed = 0;
+    for (const seg of tl.segments) {
+      const safeId = 'voice_' + String(seg.id).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 50);
+      const dur = Math.max(1, Math.round(seg.seconds * fps));
+      const start = Math.max(prevEnd, Math.max(0, Math.round(seg.start * fps)));
+      const relPath = 'public/' + seg.file;
+      if (!knownAssets.has(safeId)) {
+        cmds.push({ command: 'register_asset', args: { id: safeId, kind: 'audio', name: seg.id, durationFrames: dur, path: relPath, info: { seconds: seg.seconds, hasAudio: true, hasVideo: false } } });
+        knownAssets.add(safeId);
+      } else {
+        cmds.push({ command: 'update_asset', args: { id: safeId, path: relPath } });
+      }
+      cmds.push({ command: 'add_clip', args: { type: 'voice', trackId: voiceTrack.id, assetId: safeId, name: seg.id, start, duration: dur, snap: false } });
+      if (withCaptions && capTrack && seg.text) {
+        cmds.push({ command: 'add_clip', args: { type: 'caption', trackId: capTrack.id, name: seg.id, text: seg.text, start, duration: dur, bindId: '$prev', snap: false } });
+      }
+      prevEnd = start + dur;
+      placed++;
+    }
+    let lastRev = doc.rev;
+    for (let i = 0; i < cmds.length; i += 90) {
+      const res = ctx.doc.store.execute(tlDir, { command: 'batch', args: { commands: cmds.slice(i, i + 90) }, actor: 'user' });
+      lastRev = res.rev;
+    }
+    sse('doc', { timeline: tlId, rev: lastRev });
+    sse('assets', {});
+    return { ok: true, count: placed, voiceTrackId: voiceTrack.id, captionTrackId: capTrack ? capTrack.id : null, rev: lastRev };
+  };
+
   api['POST /api/voice/preset'] = async (req) => {
     const { action, name, profile } = await readJson(req);
     const n = String(name || '').trim().slice(0, 60);

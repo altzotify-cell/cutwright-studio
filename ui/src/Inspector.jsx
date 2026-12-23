@@ -93,6 +93,36 @@ export function Inspector() {
           <div className="grid2">
             {timed && <Num label="Speed" value={c.speed} step={0.1} min={0.1} max={16} onCommit={(v) => run('set_speed', { clipId: c.id, speed: v })} unit="×" />}
             {hasSound && <Num label="Volume" value={c.volume} step={0.1} min={0} max={4} onCommit={(v) => run('set_clip', { clipId: c.id, volume: v })} unit="×" />}
+            {hasSound && <Num label="Fade in" value={p.fadeIn || 0} step={0.1} min={0} max={30} onCommit={(v) => setProp('fadeIn', v)} unit="s" />}
+            {hasSound && <Num label="Fade out" value={p.fadeOut || 0} step={0.1} min={0} max={30} onCommit={(v) => setProp('fadeOut', v)} unit="s" />}
+          </div>
+        </div>
+      )}
+
+      {c.type === 'music' && (
+        <div className="group"><h4>Music ducking</h4>
+          <label className="chk"><input type="checkbox" checked={p.duck === undefined || p.duck >= 0.5} onChange={(e) => setProp('duck', e.target.checked ? 1 : 0)} /> Duck automatically under voice</label>
+          {(p.duck === undefined || p.duck >= 0.5) && (
+            <Num label="Duck level" value={p.duckTo === undefined ? 0.25 : p.duckTo} step={0.05} min={0.05} max={1} onCommit={(v) => setProp('duckTo', v)} unit="×" />
+          )}
+        </div>
+      )}
+
+      {c.bindId && (
+        <div className="group"><h4>Voice binding</h4>
+          <div className="dim small">Moves, trims, splits and deletes with clip <b>{c.bindId}</b>.</div>
+          <div className="row-btns">
+            <button className="mini" onClick={() => set({ sel: c.bindId })}>Select voice clip</button>
+            <button className="mini" onClick={() => run('set_clip', { clipId: c.id, bindId: '' })}>Unbind</button>
+          </div>
+        </div>
+      )}
+      {c.type === 'voice' && doc.clips.some((x) => x.bindId === c.id) && (
+        <div className="group"><h4>Bound caption</h4>
+          <div className="row-btns">
+            {doc.clips.filter((x) => x.bindId === c.id).map((cap) => (
+              <button key={cap.id} className="mini" onClick={() => set({ sel: cap.id })}>Select caption {cap.id}</button>
+            ))}
           </div>
         </div>
       )}

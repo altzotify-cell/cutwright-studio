@@ -3,13 +3,15 @@ import { DockviewReact } from 'dockview-react';
 import 'dockview-react/dist/styles/dockview.css';
 import { useS, set } from './store.js';
 import Bin from './Bin.jsx';
+import AudioPanel from './AudioPanel.jsx';
 import Preview from './Preview.jsx';
 import Timeline from './Timeline.jsx';
 import { Inspector, Notes } from './Inspector.jsx';
 
-const KEY = 'cw.layout.v2';
+const KEY = 'cw.layout.v3';
 export const PANELS = [
   { id: 'bin', title: 'Media' },
+  { id: 'audio', title: 'Audio' },
   { id: 'preview', title: 'Preview' },
   { id: 'inspector', title: 'Inspector' },
   { id: 'notes', title: 'Notes' },
@@ -18,6 +20,7 @@ export const PANELS = [
 const wrap = (C, cls) => () => <div className={`dock-fill ${cls || ''}`}><C /></div>;
 const components = {
   bin: wrap(Bin, 'dock-bin'),
+  audio: wrap(AudioPanel, 'dock-bin'),
   preview: wrap(Preview, 'dock-preview'),
   inspector: wrap(Inspector, 'dock-insp'),
   notes: wrap(Notes, 'dock-insp'),
@@ -31,6 +34,8 @@ function defaultLayout(a) {
   a.clear();
   a.addPanel({ id: 'preview', component: 'preview', title: 'Preview' });
   a.addPanel({ id: 'bin', component: 'bin', title: 'Media', position: { referencePanel: 'preview', direction: 'left' }, initialWidth: 290 });
+  a.addPanel({ id: 'audio', component: 'audio', title: 'Audio', position: { referencePanel: 'bin' } });
+  const binP = a.getPanel('bin'); if (binP) binP.api.setActive();
   a.addPanel({ id: 'inspector', component: 'inspector', title: 'Inspector', position: { referencePanel: 'preview', direction: 'right' }, initialWidth: 310 });
   a.addPanel({ id: 'notes', component: 'notes', title: 'Notes', position: { referencePanel: 'inspector' } });
   a.addPanel({ id: 'timeline', component: 'timeline', title: 'Timeline', position: { direction: 'below' }, initialHeight: 330 });
@@ -41,7 +46,7 @@ export function showPanel(id) {
   if (!api) return;
   const p = api.getPanel(id);
   if (p) { p.api.setActive(); return; }
-  const ref = id === 'notes' ? api.getPanel('inspector') : id === 'timeline' ? null : api.getPanel('preview');
+  const ref = id === 'notes' ? api.getPanel('inspector') : id === 'audio' ? api.getPanel('bin') : id === 'timeline' ? null : api.getPanel('preview');
   api.addPanel({ id, component: id, title: titleOf(id), ...(ref ? { position: { referencePanel: ref.id, direction: id === 'bin' ? 'left' : id === 'inspector' ? 'right' : 'within' } } : { position: { direction: 'below' } }) });
 }
 export function floatPanel(id) {

@@ -260,14 +260,35 @@ module.exports = function initRender(ctx) {
     const aStart = plan.layers.length + 1;
     inputs.push('-f', 'lavfi', '-i', `anullsrc=r=48000:cl=stereo`);
     const alabels = [`${aStart}:a`];
+    const vInts = plan.voiceIntervals || [];
     plan.audio.forEach((a, j) => {
       const ai = aStart + 1 + j; inputs.push('-i', a.src);
-      const srcLen = (a.clip.duration / fps) * a.speed; const ms = Math.round((a.clip.start / fps) * 1000);
+      const clipDurSec = a.clip.duration / fps;
+      const srcLen = clipDurSec * a.speed; const ms = Math.round((a.clip.start / fps) * 1000);
       const tempo = P.tempoChain(a.speed);
-      fc.push(`[${ai}:a]atrim=start=${num(a.inSec)}:end=${num(a.inSec + srcLen)},asetpts=PTS-STARTPTS${tempo ? ',' + tempo : ''},aresample=48000,aformat=channel_layouts=stereo,volume=${num(a.volume)},adelay=${ms}|${ms}[A${j}]`);
+      const ap = a.props || {};
+      const chain = [
+        `atrim=start=${num(a.inSec)}:end=${num(a.inSec + srcLen)}`,
+        'asetpts=PTS-STARTPTS',
+      ];
+      if (tempo) chain.push(tempo);
+      chain.push('aresample=48000', 'aformat=channel_layouts=stereo');
+      if (ap.fadeIn > 0) chain.push(`afade=t=in:st=0:d=${num(Math.min(ap.fadeIn, clipDurSec))}`);
+      if (ap.fadeOut > 0) {
+        const fd = Math.min(ap.fadeOut, clipDurSec);
+        chain.push(`afade=t=out:st=${num(Math.max(0, clipDurSec - fd))}:d=${num(fd)}`);
+      }
+      chain.push(`volume=${num(a.volume)}`);
+      chain.push(`adelay=${ms}|${ms}`);
+      if (a.type === 'music' && (ap.duck === undefined || ap.duck >= 0.5) && vInts.length > 0) {
+        const duckTo = ap.duckTo !== undefined ? ap.duckTo : 0.25;
+        chain.push(`volume='${P.duckExpr(vInts, duckTo)}':eval=frame`);
+      }
+      fc.push(`[${ai}:a]${chain.join(',')}[A${j}]`);
       alabels.push(`A${j}`);
     });
-    fc.push(`${alabels.map((x) => `[${x}]`).join('')}amix=inputs=${alabels.length}:normalize=0:duration=longest,atrim=0:${num(total)},alimiter=limit=0.97[AOUT]`);
+    const norm = plan.loudnorm ? `,loudnorm=I=${plan.loudnorm.I}:TP=${plan.loudnorm.TP}:LRA=${plan.loudnorm.LRA},aresample=48000` : '';
+    fc.push(`${alabels.map((x) => `[${x}]`).join('')}amix=inputs=${alabels.length}:normalize=0:duration=longest,atrim=0:${num(total)}${norm},alimiter=limit=0.97[AOUT]`);
     const enc = plan.draft ? ['-preset', 'veryfast', '-crf', '26'] : ['-preset', 'medium', '-crf', '18'];
     const args = [...inputs, '-filter_complex', fc.join(';'), '-map', '[VOUT]', '-map', '[AOUT]', '-c:v', 'libx264', ...enc, '-r', String(fps), '-frames:v', String(plan.frames), '-c:a', 'aac', '-b:a', plan.draft ? '128k' : '192k', '-movflags', '+faststart', '-progress', 'pipe:1', outFile];
     return args;

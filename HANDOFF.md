@@ -4,7 +4,18 @@
 > Start every chat with: **"Read gameplan.md and HANDOFF.md, then start Phase X."** Attach the latest Cutwright zip, `gameplan.md`, `HANDOFF.md`.
 
 ## 1. Status
-- **Build 31**. **Phase 6 done** (Must + Should). 2026-12-23. Next: Phase 7.
+- **Build 32**. **Phase 7 done** (Must + Should + Could). 2026-12-23. Next: Phase 8.
+
+## 1t. What changed (Phase 7, build 32)
+- **Voice segments as clips bound to captions:** `doc/model.js` & `doc/commands.js` gained optional `bindId` on clips (backward-compatible) and `$prev` batch binding. Moving, trimming, splitting (proportional word split), or deleting a `voice` clip automatically updates its bound `caption` clip (and undoes together). New `POST /api/voice/sync-timeline` places ready voice segments onto a `Voice` track + bound captions onto `Captions`.
+- **SFX cues as clips & starter library:** New `POST /api/sfx/add-clip` and `POST /api/sfx/sync-timeline` place catalog SFX sounds onto an `SFX` audio track. `POST /api/sfx/starter` populates 12 CC0 starter sounds into `library/sfx/` (tested & ready).
+- **Music track with ducking:** New `POST /api/music/add-clip` places music tracks onto a `Music` track with `props: { duck, duckTo, fadeIn, fadeOut }` (`PROP_RANGES` extended in `doc/model.js`). `render/plan.js` merges voice intervals (`mergeIntervals`) and builds a smooth ffmpeg volume ramp (`duckExpr`, 0.15s attack / 0.35s release) applied in `render/index.js` `buildComposite` alongside `afade` fades.
+- **Loudnorm in final mix:** Final renders (`!plan.draft` with audio) run `loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000` before `alimiter=limit=0.97` in `render/index.js`; draft renders skip loudnorm to stay fast.
+- **Timeline UI (`ui/src/`):** New docked **Audio** panel (`AudioPanel.jsx`) with Voice (sync to timeline, **Pronunciation list** editor for Project & Global dicts, **Voice engines setup** for Edge/Kokoro/Pocket/Chatterbox/Whisper), SFX (filter, preview, Starter SFX button, add at playhead), and Music (preview, add with ducking). `Inspector.jsx` gained ducking, fade in/out, and voice-caption binding controls. `Preview.jsx` plays unmanaged voice/SFX/music assets via `/media/audio/`, `/media/sfx/`, `/media/music/` URLs (resolved in `footage/index.js`) with live ducking under active voice clips. `Timeline.jsx` shows `🔗` binding and `⬇` ducking badges. `agent/summary.js` reports bindings, ducking, and fades.
+- **Contracts:** `project.json` clips gained optional `bindId` and audio props (`duck`, `duckTo`, `fadeIn`, `fadeOut`); old documents load unchanged. New routes: `POST /api/voice/sync-timeline`, `POST /api/sfx/add-clip`, `POST /api/sfx/sync-timeline`, `POST /api/music/add-clip`. `voice.json`, SFX catalog ids, render queue API unchanged.
+- **TESTED (Windows, Node v24.18.0, Python 3.11.9, FFmpeg 7.1):** `npm run test:audio` (7/7: voice-caption binding move/trim/split/delete/undo, audio props validation, plan/duckExpr/loudnorm, starter SFX 12 sounds + add-clip + `/media/sfx/` URL, pronunciation round-trip, `sync-timeline` + `/media/audio/` URL, real FFmpeg render verifying -14.0 dB ducking during voice and -15.8 LUFS final loudnorm), `npm run test:doc` (57/57), `npm run test:review` (all passed), `npm run test:relpath` (OK), `npm run build:ui` (Vite built cleanly).
+- **NOT TESTED:** Live TTS model downloads / Whisper / Chatterbox / Kokoro / Pocket installs (checked in code & API wiring only; needs user click in Audio > Voice > Install selected engines on PC); browser click-through of Audio panel tabs (Playwright not run this pass); `test:agent`/`test:render`/`test:api` (Remotion engine not installed in this working copy).
+- **Windows pass:** Open `/studio/` > Audio tab: click **Starter SFX**, preview & add an SFX clip; add a pronunciation entry and save; sync voice segments if generated; add a music clip and inspect ducking/fade controls in Inspector; run a Final render to verify loudness.
 
 ## 1s. What changed (build 31)
 - Cut list and storyboard sheets from the timeline: `GET /api/agent/stopsheet?stop=&page=` (`agent/stopsheet.js`), CLI `review sheet`, MCP `stop_sheet`, buttons in Notes > Review stops.
@@ -134,7 +145,7 @@ No screen yet. Optional check with a real clip, in PowerShell:
 - Carried from Phase 0: `@kit` missing in customised configs (Doctor row), run `check_scenes.mjs` in safe apply, kit not yet in `prompts/PRIMER.md`, in-app Guide rewrite (Phase 8), voice workers (Phase 7), licence check of `@remotion/player`, `react-moveable`, waveform/timeline widgets and Remotion's own terms (Phase 3), port list for Phase 2+ in `legacy/cutwright-old/cutwright/`, voice setup on Python 3.14 unverified.
 
 ## 7. Next phase's first action
-Phase 7 (voice, SFX, music as tracks): read `voice.js`, `sfx.js`, `music.js`. Old Phase 6 note: Ask the user once what was wrong with Phase 5 and how the agent behaved. Read `doc/COMMANDS.md` (proposals, markers, comments), `agent/index.js` (the loop it must plug into) and `AGENT_RULES.md`. The four stops and hash approvals are Section 5 of the gameplan; approvals must store a hash of the document state they approve.
+Phase 8 (Templates shelf and polish): read `gameplan.md` Phase 8, `projects.js`, `ui/src/App.jsx`, `ui/src/Guide.jsx`, and `GUIDE.md`. Build four starter templates (movie recap, comic recap, stat explainer, short-form clip), each a document plus an agent brief, with a non-blocking template picker, cross-tab polish, and docs/GUIDE update.
 
 ## 8. Backlog (added in Phase 5)
 - Transcript-alignment check (needs captions made from a trusted transcript, or voice clips from Phase 7).

@@ -79,10 +79,16 @@ const clipFromArgs = (doc, a) => {
   const scene = a.scene === undefined || a.scene === '' ? '' : String(a.scene);
   if (scene && !/^[A-Za-z0-9_-]{1,80}$/.test(scene)) throw new DocError('bad_args', 'scene must be a composition id (letters, digits, - and _)');
   if (type === 'scene' && !scene) throw new DocError('bad_args', 'A scene clip needs scene (the composition id)');
+  let bindId = a.bindId === undefined || a.bindId === '' ? '' : String(a.bindId);
+  if (bindId === '$prev') {
+    const last = doc.clips[doc.clips.length - 1];
+    bindId = last ? last.id : '';
+  }
+  if (bindId && !/^[A-Za-z0-9_-]{1,60}$/.test(bindId)) throw new DocError('bad_args', 'bindId must be a clip id');
   return {
     type, trackId: track.id, name: str(a.name, 'name', 80), duration, in: inFrame, speed,
     assetId: asset ? asset.id : '', volume: a.volume === undefined ? 1 : num(a.volume, 'volume', 0, 4),
-    text: str(a.text, 'text', M.LIMITS.text), scene, transition: null, props: M.cleanProps(a.props),
+    text: str(a.text, 'text', M.LIMITS.text), scene, bindId, transition: null, props: M.cleanProps(a.props),
   };
 };
 
@@ -201,6 +207,17 @@ const COMMANDS = {
       c.start = s;
     }
     try { M.checkOverlap(doc, c); } catch (e) { c.start = was.start; c.trackId = was.trackId; throw e; }
+    // Keep bound caption clips aligned when a voice clip moves
+    const delta = c.start - was.start;
+    if (delta !== 0 && a.unbind !== true) {
+      for (const b of doc.clips) {
+        if (b.bindId !== c.id) continue;
+        if (ctx.actor === 'agent' && !ctx.viaProposal && doc.locks[b.id] !== undefined) continue;
+        const prevB = b.start;
+        b.start = Math.max(0, b.start + delta);
+        try { M.checkOverlap(doc, b); ctx.touched.add(b.id); } catch { b.start = prevB; }
+      }
+    }
     const bits = [];
     if (c.start !== was.start) bits.push(`from ${fmtT(was.start, ctx.fps)} to ${fmtT(c.start, ctx.fps)}`);
     if (c.trackId !== was.trackId) bits.push(`to track ${c.trackId}`);
@@ -238,6 +255,16 @@ const COMMANDS = {
       }
       M.checkOverlap(doc, c);
     } catch (e) { Object.assign(c, old); throw e; }
+    // Keep bound caption clips aligned when a voice clip is trimmed
+    if (a.unbind !== true) {
+      for (const b of doc.clips) {
+        if (b.bindId !== c.id) continue;
+        if (ctx.actor === 'agent' && !ctx.viaProposal && doc.locks[b.id] !== undefined) continue;
+        const prevB = { start: b.start, duration: b.duration };
+        b.start = c.start; b.duration = c.duration;
+        try { M.checkOverlap(doc, b); ctx.touched.add(b.id); } catch { Object.assign(b, prevB); }
+      }
+    }
     // `by` is how far the edge moves along the timeline (positive = to the right)
     const shorter = edge === 'start' ? by > 0 : by < 0;
     const verb = shorter ? 'trimmed' : 'extended';
@@ -258,6 +285,26 @@ const COMMANDS = {
     doc.clips.push(right);
     if (doc.locks[c.id] !== undefined) doc.locks[right.id] = doc.locks[c.id];
     ctx.touched.add(right.id);
+    // Split any bound caption clip at the same frame, dividing text proportionally by word count
+    for (const b of [...doc.clips]) {
+      if (b.bindId !== c.id || at <= b.start || at >= M.clipEnd(b)) continue;
+      if (ctx.actor === 'agent' && !ctx.viaProposal && doc.locks[b.id] !== undefined) continue;
+      if (doc.clips.length >= M.LIMITS.clips) break;
+      const frac = (at - b.start) / b.duration;
+      const words = (b.text || '').trim().split(/\s+/).filter(Boolean);
+      let leftText = b.text, rightText = b.text;
+      if (words.length >= 2) {
+        const cut = Math.max(1, Math.min(words.length - 1, Math.round(words.length * frac)));
+        leftText = words.slice(0, cut).join(' ');
+        rightText = words.slice(cut).join(' ');
+      }
+      const rb = { ...b, id: M.nextId(doc, 'c'), props: { ...b.props }, transition: null, start: at, duration: M.clipEnd(b) - at, text: rightText, bindId: right.id };
+      b.duration = at - b.start; b.text = leftText;
+      if (b.transition) b.transition.frames = Math.min(b.transition.frames, b.duration);
+      doc.clips.push(rb);
+      if (doc.locks[b.id] !== undefined) doc.locks[rb.id] = doc.locks[b.id];
+      ctx.touched.add(b.id); ctx.touched.add(rb.id);
+    }
     return { summary: `split ${label(c)} at ${fmtT(at, ctx.fps)} (new clip ${right.id})`, result: { leftId: c.id, rightId: right.id } };
   },
 
@@ -293,8 +340,13 @@ const COMMANDS = {
       if (!/^[A-Za-z0-9_-]{1,80}$/.test(String(a.scene))) throw new DocError('bad_args', 'scene must be a composition id');
       c.scene = String(a.scene); ch.push('scene');
     }
+    if (a.bindId !== undefined) {
+      const bid = a.bindId === null || a.bindId === '' ? '' : String(a.bindId);
+      if (bid && !/^[A-Za-z0-9_-]{1,60}$/.test(bid)) throw new DocError('bad_args', 'bindId must be a clip id');
+      c.bindId = bid; ch.push(bid ? `bound to ${bid}` : 'unbound');
+    }
     if (a.props !== undefined) { Object.assign(c.props, M.cleanProps(a.props)); ch.push(Object.keys(a.props).join('/')); }
-    if (!ch.length) throw new DocError('bad_args', 'Nothing to change (use name, text, volume, scene or props)');
+    if (!ch.length) throw new DocError('bad_args', 'Nothing to change (use name, text, volume, scene, bindId or props)');
     return { summary: `changed ${ch.join(', ')} on ${label(c)}`, result: {} };
   },
 
@@ -375,10 +427,11 @@ function removeClip(doc, a, ctx, ripple) {
   const track = c.trackId, end = M.clipEnd(c), dur = c.duration;
   let moved = 0;
   if (ripple) moved = shiftAfter(doc, track, end, -dur, c.id, ctx);
-  doc.clips = doc.clips.filter((x) => x !== c);
-  delete doc.locks[c.id];
-  ctx.touched.delete(c.id); ctx.removed.add(c.id);
-  return { summary: `${ripple ? 'ripple-deleted' : 'deleted'} ${label(c)}${ripple && moved ? ` (closed the gap, moved ${plural(moved, 'later clip')})` : ''}`, result: { removed: c.id } };
+  const bound = a.keepBound === true ? [] : doc.clips.filter((b) => b.bindId === c.id && !(ctx.actor === 'agent' && !ctx.viaProposal && doc.locks[b.id] !== undefined));
+  const dropIds = new Set([c.id, ...bound.map((b) => b.id)]);
+  doc.clips = doc.clips.filter((x) => !dropIds.has(x.id));
+  for (const id of dropIds) { delete doc.locks[id]; ctx.touched.delete(id); ctx.removed.add(id); }
+  return { summary: `${ripple ? 'ripple-deleted' : 'deleted'} ${label(c)}${bound.length ? ` and ${plural(bound.length, 'bound caption')}` : ''}${ripple && moved ? ` (closed the gap, moved ${plural(moved, 'later clip')})` : ''}`, result: { removed: c.id, removedBound: bound.map((b) => b.id) } };
 }
 
 const NAMES = Object.keys(COMMANDS);
