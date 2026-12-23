@@ -11,6 +11,12 @@ const HELP = `cutwright: work on the same project as the user (Studio must be ru
 READ
   summary                         the timeline as plain text (tracks, clips, locks, markers, comments, proposals)
   assets [--all]                  the media library as text (ids to use as assetId)
+  asset <id>                      processing status and metadata of one footage asset
+  import <path> [--copy] [--wait] import a local media file into the project library
+  transcribe <id> [--whisper] [--subtitles path] [--model base] [--language en] [--wait]
+  transcript <id>                 read an asset's transcript (and trust-gate status)
+  timelines                       list all timeline versions (main, 9:16, ...)
+  timeline create <name> [--width 1080 --height 1920 --reframe]
   changes <rev>                   what changed since revision <rev> (read this at the start of every turn)
   commands                        the command names
   still <frame> [--tag name]      frame N of the finished picture, as a PNG file (draft size). Look at the file it prints.
@@ -22,17 +28,20 @@ READ
 
 EDIT (always as the agent; a clip the user touched is LOCKED: propose instead)
   do <command> '<json args>' [--rev N] [--snap]   one command, e.g. do add_clip '{"trackId":"t1","type":"footage","assetId":"vid_1","start":0}'
-  batch '<json array of {command,args}>'          several commands, one revision, all or nothing
+  batch '<json array of {command,args}>' [--rev N]  several commands, one revision, all or nothing
+  apply-scene <sceneId> <@file.tsx|code> [--track t1 --start 0 --duration N --type scene|overlay --note "..."]
+                                  safe-apply a Remotion TSX scene (typecheck, contract check, rollback) and optionally place it
   propose "<note>" '<json array of {command,args}>'   suggest; the user accepts or rejects
   undo | redo                                      only your own latest change
 
 REVIEW (only the user approves and sets the mode)
   review                                           mode and the four stops
   review submit <cutlist|storyboard|plates|draft> "<note>"   ask the user to approve; then stop and wait
-  review sheet <cutlist|storyboard> [--page N]     numbered pictures and rows made from the timeline
+  review sheet <cutlist|storyboard|plates> [--page N]        numbered pictures and rows made from the timeline
   tweak <commentId> [--no-pictures]                what changed since the user asked, with before/after pictures
 
 RENDER
+  warm-plates [--wait]            pre-render scene/overlay plates into the cache (without making a draft video)
   render [--final] [--wait]       start a draft (default) or final render. --wait polls until done.
   render-status
 
@@ -72,6 +81,70 @@ async function main(argv) {
   switch (cmd) {
     case 'summary': { const j = await c.get('/api/agent/summary'); return out(j, j.text); }
     case 'assets': { const j = await c.get('/api/assets/catalog', flags.all ? { all: 1 } : undefined); return out(j, j.text); }
+    case 'asset': {
+      if (!sub) throw new Error('Usage: asset <assetId>');
+      const j = await c.get('/api/assets/get', { id: sub });
+      const a = j.asset;
+      return out(j, `${a.id} "${a.name}" (${a.kind}): status=${a.status}${a.seconds != null ? `, ${a.seconds}s` : ''}${a.width ? `, ${a.width}x${a.height}` : ''}${a.transcript ? `, transcript=${a.transcript.trusted ? 'trusted' : 'NOT TRUSTED'}` : ''}`);
+    }
+    case 'import': {
+      if (!sub) throw new Error('Usage: import <fullPath> [--copy] [--wait]');
+      const j = await c.post('/api/assets/import', { path: path.resolve(sub), copy: !!flags.copy });
+      let a = j.asset;
+      if (flags.wait && a && a.id) {
+        for (let i = 0; i < 600; i++) {
+          const g = await c.get('/api/assets/get', { id: a.id });
+          a = g.asset;
+          if (['ready', 'partial', 'failed'].includes(a.status)) break;
+          await new Promise((r) => setTimeout(r, 500));
+        }
+      }
+      return out({ ...j, asset: a }, `${j.duplicate ? 'Already imported' : 'Imported'} ${a.id} "${a.name}" (${a.kind}), status=${a.status}${a.durationFrames ? `, ${a.durationFrames} frames` : ''}`);
+    }
+    case 'transcribe': {
+      if (!sub) throw new Error('Usage: transcribe <assetId> [--whisper] [--subtitles path] [--model base] [--language en] [--wait]');
+      const body = {
+        id: sub,
+        ...(flags.whisper ? { whisper: true } : {}),
+        ...(flags.subtitles && flags.subtitles !== true ? { subtitles: path.resolve(flags.subtitles) } : {}),
+        ...(flags.model && flags.model !== true ? { model: flags.model } : {}),
+        ...(flags.language && flags.language !== true ? { language: flags.language } : {}),
+      };
+      const j = await c.post('/api/assets/transcribe', body);
+      if (flags.wait) {
+        for (let i = 0; i < 600; i++) {
+          const t = await c.get('/api/assets/transcript', { id: sub });
+          if (t.available || t.state === 'failed') break;
+          await new Promise((r) => setTimeout(r, 300));
+        }
+      }
+      return out(j, `Transcription ${flags.wait ? 'finished' : 'queued'} for ${sub}.`);
+    }
+    case 'transcript': {
+      if (!sub) throw new Error('Usage: transcript <assetId>');
+      const j = await c.get('/api/assets/transcript', { id: sub });
+      if (!j.available) return out(j, `No transcript for ${sub} (state: ${j.state || 'none'}). ${j.hint || ''}`);
+      const cues = Array.isArray(j.cues) ? j.cues : [];
+      const lines = cues.map((s) => `[${(s.start || 0).toFixed(2)}-${(s.end || 0).toFixed(2)}] ${s.text}`);
+      return out(j, `Transcript for ${sub}: ${j.trusted ? 'TRUSTED' : 'NOT TRUSTED'} (${lines.length} cue(s))${j.warning ? `\n${j.warning}` : ''}\n${lines.join('\n')}`);
+    }
+    case 'timelines': {
+      const j = await c.get('/api/timelines');
+      return out(j, `${j.timelines.map((t) => `${t.id}: "${t.name}" (${t.width}x${t.height})${t.main ? ' [main]' : ''}`).join('\n')}\nUse --timeline <id> (or CUTWRIGHT_TIMELINE=<id>) to target a version.`);
+    }
+    case 'timeline': {
+      if (sub === 'create') {
+        const name = pos[2] || 'Vertical 9:16';
+        const j = await c.post('/api/timelines/create', {
+          name,
+          ...(flags.width !== undefined ? { width: num(flags.width, '--width') } : {}),
+          ...(flags.height !== undefined ? { height: num(flags.height, '--height') } : {}),
+          ...(flags.reframe ? { reframe: true } : {}),
+        });
+        return out(j, `Created timeline "${j.id}" (${name}). Use --timeline ${j.id} to edit it.`);
+      }
+      throw new Error('Usage: timeline create <name> [--width 1080 --height 1920 --reframe]');
+    }
     case 'changes': { const j = await c.get('/api/doc/changes', { since: num(sub, 'revision') }); return out(j, j.text); }
     case 'commands': { const j = await c.get('/api/doc/commands'); return out(j, `Commands: ${j.commands.join(', ')}\nYou may not use: lock, unlock, accept_proposal, reject_proposal (user only).`); }
     case 'do': {
@@ -81,7 +154,28 @@ async function main(argv) {
       const j = await c.post('/api/doc/command', { command: sub, args, actor: 'agent', ...(flags.rev !== undefined ? { expectedRev: num(flags.rev, '--rev') } : {}) });
       return out(j, `r${j.rev}: ${j.summary}${j.result ? `\nresult: ${JSON.stringify(j.result)}` : ''}`);
     }
-    case 'batch': { const list = jsonArg(sub, 'commands'); const j = await c.post('/api/doc/batch', { commands: list, actor: 'agent' }); return out(j, `r${j.rev}: ${j.summary}`); }
+    case 'batch': {
+      const list = jsonArg(sub, 'commands');
+      const j = await c.post('/api/doc/batch', { commands: list, actor: 'agent', ...(flags.rev !== undefined ? { expectedRev: num(flags.rev, '--rev') } : {}) });
+      return out(j, `r${j.rev}: ${j.summary}`);
+    }
+    case 'apply-scene': {
+      const sceneId = sub, srcArg = pos[2];
+      if (!sceneId || !srcArg) throw new Error('Usage: apply-scene <sceneId> <@file.tsx|code> [--track t1 --start 0 --duration N --type scene|overlay]');
+      if (!/^[A-Za-z0-9_-]{1,80}$/.test(sceneId)) throw new Error('sceneId may only use letters, digits, - and _.');
+      const content = srcArg.startsWith('@') ? fs.readFileSync(srcArg.slice(1), 'utf8') : (fs.existsSync(srcArg) && fs.statSync(srcArg).isFile() ? fs.readFileSync(srcArg, 'utf8') : srcArg);
+      const ap = await c.post('/api/apply', { files: [{ path: `src/compositions/${sceneId}.tsx`, content, idAction: 'replace' }], note: flags.note && flags.note !== true ? flags.note : `Agent scene ${sceneId}` });
+      if (ap.ok === false || ap.rolledBack) throw new Error(`Safe apply rejected scene ${sceneId}: ${ap.errors || ap.error || 'typecheck/contract check failed (rolled back)'}`);
+      let placed = null;
+      if (flags.track || flags.place || flags.start !== undefined) {
+        const trackId = flags.track && flags.track !== true ? flags.track : 't1';
+        const start = flags.start !== undefined ? num(flags.start, '--start') : 0;
+        const duration = flags.duration !== undefined ? num(flags.duration, '--duration') : 90;
+        const type = flags.type === 'overlay' ? 'overlay' : 'scene';
+        placed = await c.post('/api/doc/command', { command: 'add_clip', args: { type, trackId, scene: sceneId, name: sceneId, start, duration }, actor: 'agent' });
+      }
+      return out({ apply: ap, placed }, `Safe-applied scene ${sceneId} (src/compositions/${sceneId}.tsx).${placed ? `\nPlaced on ${placed.result.clipId} (r${placed.rev}: ${placed.summary})` : ''}`);
+    }
     case 'propose': {
       if (!sub) throw new Error('Usage: propose "<note>" \'<json commands>\'');
       const j = await c.post('/api/doc/command', { command: 'propose', args: { note: sub, commands: jsonArg(pos[2], 'commands') }, actor: 'agent' });
@@ -111,6 +205,19 @@ async function main(argv) {
       if (sub === 'sheet') { const j = await c.get('/api/agent/stopsheet', { stop: pos[2], page: flags.page }); return out(j, `${j.text}${j.file ? `\nSheet: ${j.file}` : ''}`); }
       const j = sub === 'submit' ? await c.post('/api/doc/review/submit', { stop: pos[2], note: pos[3] }) : await c.get('/api/doc/review');
       return out(j, `Mode: ${j.mode}\n${j.stops.map((s) => `  ${s.name}: ${s.state}`).join('\n')}`);
+    }
+    case 'warm-plates': {
+      const j = await c.post('/api/timeline-render/warm-plates', {});
+      if (j.alreadyCached) return out(j, `All ${j.cached} scene/overlay plate(s) are already cached (rev ${j.rev}).`);
+      if (!flags.wait) return out(j, `Pre-rendering ${j.toRender} plate(s) into cache (${j.cached} already cached, rev ${j.rev}). Check: render-status`);
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 1500));
+        const s = await c.get('/api/timeline-render/status');
+        if (s.state === 'running') { process.stderr.write(`\r${s.phase || ''} ${Math.round((s.progress || 0) * 100)}%   `); continue; }
+        process.stderr.write('\n');
+        if (s.state !== 'done') throw new Error(`Plate pre-render ${s.state}: ${s.error || ''}`);
+        return out(s, `Plates cached (revision ${s.rev}).`);
+      }
     }
     case 'render': {
       const j = await c.post('/api/timeline-render/start', { draft: !flags.final });

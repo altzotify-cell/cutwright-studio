@@ -161,32 +161,36 @@ module.exports = function initRender(ctx) {
 
   /* ---------- Lane B: Remotion scene (opaque) and overlay (alpha) ---------- */
   const FRAME_RE = /^element-(\d+)\.png$/;
-  async function makeRemotion(l, plan, dir, onFrame) {
+  const thumbFileOf = (dir, l) => path.join(cacheDir(dir), `thumb_${l.key}.${l.ext}`);
+  async function makeRemotion(l, plan, dir, onFrame, opts = {}) {
     if (!ctx.hasDeps()) throw new Error('Scene and overlay clips need the Remotion engine. Click "Install dependencies" in the main app first.');
     ctx.genRegistry();
     const browser = process.env.PASTECUT_BROWSER && !/["\r\n]/.test(process.env.PASTECUT_BROWSER) ? ` --browser-executable=${ctx.q(process.env.PASTECUT_BROWSER)}` : '';
     const gl = ctx.glFlag && ctx.glFlag(); const glArg = gl ? ` --gl=${gl}` : '';
+    const scaleArg = opts.thumb ? ' --scale=0.35' : '';
     const range = `--frames=${l.frameFrom}-${l.frameTo}`;
     const onLine = (line) => { const m = /(\d+)\/(\d+)/.exec(line); if (m && /render|frame/i.test(line)) onFrame(Number(m[1]), Number(m[2])); };
     const uniq = Math.random().toString(36).slice(2, 8); // a sheet and a render may make the same file at once
-    const tmp = l.file.replace(/\.(mp4|mov)$/, `.${uniq}.partial.$1`);
+    const targetFile = opts.thumb ? thumbFileOf(dir, l) : l.file;
+    const tmp = targetFile.replace(/\.(mp4|mov)$/, `.${uniq}.partial.$1`);
     if (!l.alpha) {
-      const cmd = ctx.remotionCmd(`render src/index.ts ${l.comp} ${ctx.q(path.relative(dir, tmp).replace(/\\/g, '/'))} --codec=h264 --crf=16 --muted ${range}${glArg}${browser} ${ctx.publicDirArg()}`);
+      const enc = opts.thumb ? '--crf=28 --x264-preset=ultrafast' : '--crf=16 --x264-preset=veryfast';
+      const cmd = ctx.remotionCmd(`render src/index.ts ${l.comp} ${ctx.q(path.relative(dir, tmp).replace(/\\/g, '/'))} --codec=h264 ${enc} --muted ${range}${scaleArg}${glArg}${browser} ${ctx.publicDirArg()}`);
       await proc(cmd, null, { shell: true, cwd: dir, onLine, label: `Scene ${l.comp}` });
       if (!fs.existsSync(tmp)) throw new Error(`Remotion finished but made no file for scene ${l.comp}.`);
-      fs.renameSync(tmp, l.file); return;
+      fs.renameSync(tmp, targetFile); return;
     }
     const seq = path.join(cacheDir(dir), `tmp_${l.key}_${uniq}`);
     fs.rmSync(seq, { recursive: true, force: true });
     try {
-      const cmd = ctx.remotionCmd(`render src/index.ts ${l.comp} ${ctx.q(path.relative(dir, seq).replace(/\\/g, '/'))} --sequence --image-format=png --muted ${range}${glArg}${browser} ${ctx.publicDirArg()}`);
+      const cmd = ctx.remotionCmd(`render src/index.ts ${l.comp} ${ctx.q(path.relative(dir, seq).replace(/\\/g, '/'))} --sequence --image-format=png --muted ${range}${scaleArg}${glArg}${browser} ${ctx.publicDirArg()}`);
       await proc(cmd, null, { shell: true, cwd: dir, onLine, label: `Overlay ${l.comp}` });
       const names = fs.readdirSync(seq).filter((n) => FRAME_RE.test(n));
       if (!names.length) throw new Error(`Remotion made no frames for overlay ${l.comp}.`);
       const nums = names.map((n) => Number(n.match(FRAME_RE)[1])); const lens = new Set(names.map((n) => n.match(FRAME_RE)[1].length));
       const pattern = lens.size === 1 ? `element-%0${[...lens][0]}d.png` : 'element-%d.png';
       await ffmpeg(['-framerate', String(plan.fps), '-start_number', String(Math.min(...nums)), '-i', path.join(seq, pattern), '-c:v', 'png', '-pix_fmt', 'rgba', '-an', tmp], {});
-      fs.renameSync(tmp, l.file);
+      fs.renameSync(tmp, targetFile);
     } finally { fs.rmSync(seq, { recursive: true, force: true }); }
   }
 
@@ -300,7 +304,7 @@ module.exports = function initRender(ctx) {
    *  there is one, else straight from the source, or a Remotion still for a scene), then the normal composite is run
    *  over a window of at most one transition length, so position, scale, rotation, opacity and transitions look the
    *  same as in the real render. Draft size (720p). No audio. */
-  async function stillAt(root, tlId, frame, outFile, tlFrom) {
+  async function stillAt(root, tlId, frame, outFile, tlFrom, opts = {}) {
     const tl = tlFrom || tlDir(root, tlId); // tlFrom: a folder holding an older revision (before/after pictures)
     const plan = makePlan(root, true, tl, tlId);
     if (plan.errors.length) throw new HttpError(422, plan.errors.slice(0, 3).join(' '));
@@ -327,13 +331,16 @@ module.exports = function initRender(ctx) {
         await ffmpeg([...input, '-vf', `${fitF},setsar=1`, '-frames:v', '1', png]);
       } else {
         const g = Math.min(f, l.rendered - 1);
+        const tf = opts.thumb ? thumbFileOf(root, l) : null;
         if (l.cached) await ffmpeg(['-ss', num(g / fps), '-i', l.file, '-frames:v', '1', ...(l.alpha ? ['-pix_fmt', 'rgba'] : []), png]);
+        else if (tf && fs.existsSync(tf)) await ffmpeg(['-ss', num(g / fps), '-i', tf, '-frames:v', '1', ...(l.alpha ? ['-pix_fmt', 'rgba'] : []), png]);
         else {
           if (!ctx.hasDeps()) throw new HttpError(400, 'Scene and overlay stills need the Remotion engine. Click "Install dependencies" in the main app first.');
           ctx.genRegistry();
           const browser = process.env.PASTECUT_BROWSER && !/["\r\n]/.test(process.env.PASTECUT_BROWSER) ? ` --browser-executable=${ctx.q(process.env.PASTECUT_BROWSER)}` : '';
           const gl = ctx.glFlag && ctx.glFlag(); const glArg = gl ? ` --gl=${gl}` : '';
-          const cmd = ctx.remotionCmd(`still src/index.ts ${l.comp} ${ctx.q(path.relative(root, png).replace(/\\/g, '/'))} --frame=${l.frameFrom + g} --image-format=png${glArg}${browser} ${ctx.publicDirArg()}`);
+          const scaleArg = opts.thumb ? ' --scale=0.35' : '';
+          const cmd = ctx.remotionCmd(`still src/index.ts ${l.comp} ${ctx.q(path.relative(root, png).replace(/\\/g, '/'))} --frame=${l.frameFrom + g} --image-format=png${scaleArg}${glArg}${browser} ${ctx.publicDirArg()}`);
           try { await proc(cmd, null, { shell: true, cwd: root, label: `Scene still ${l.comp}` }); }
           catch (e) { throw new HttpError(422, `Could not make a picture of scene "${l.comp}" at frame ${frame}: ${String(e.message).replace(/^Scene still [^:]*failed: /, '')}${/ENOTFOUND|browser|chrom/i.test(e.message) ? ' (Remotion could not get or start its browser. Run the Doctor, or render a draft once so scene frames are cached.)' : ''}`); }
           if (!fs.existsSync(png)) throw new HttpError(500, `Remotion made no still for scene ${l.comp}.`);
@@ -357,20 +364,21 @@ module.exports = function initRender(ctx) {
 
   /** Before several stills: if enough of them fall in one uncached scene/overlay, render that clip once into the cache,
    *  which is quicker than one browser start per frame (a still costs about as much as 30 rendered frames). */
-  async function warmStills(root, tlId, frames) {
+  async function warmStills(root, tlId, frames, opts = {}) {
     if (status().state === 'running') return 0;
     const plan = makePlan(root, true, tlDir(root, tlId), tlId);
     if (plan.errors.length || !ctx.hasDeps()) return 0;
     let n = 0;
     for (const l of plan.layers) {
-      if (l.lane !== 'B' || l.cached || fs.existsSync(l.file)) continue;
+      const target = opts.thumb ? thumbFileOf(root, l) : l.file;
+      if (l.lane !== 'B' || l.cached || fs.existsSync(l.file) || fs.existsSync(target)) continue;
       const need = frames.filter((f) => f >= l.clip.start && f < l.clip.start + l.clip.duration).length;
       if (need < 2 || l.rendered > need * 30) continue;
       fs.mkdirSync(cacheDir(root), { recursive: true });
       try {
-        await makeRemotion(l, plan, root, () => {});
+        await makeRemotion(l, plan, root, () => {}, opts);
         // a cached file is trusted by later renders, so an overlay without alpha must not stay there
-        if (l.alpha && !(await verifyAlpha(l.file)).ok) fs.rmSync(l.file, { force: true }); else n++;
+        if (l.alpha && !(await verifyAlpha(target)).ok) fs.rmSync(target, { force: true }); else n++;
       } catch { /* the stills report the real error */ }
     }
     return n;
@@ -453,11 +461,36 @@ module.exports = function initRender(ctx) {
       .finally(() => { run.finishedAt = Date.now(); run.phase = run.state === 'done' ? 'Done' : run.phase; last = run; current = null; delete run.plan; for (const p of run.procs) ctx.killTree(p); publish(); try { sse('renders', {}); } catch { /* ignore */ } });
     return { ok: true, started: true, ...summary(plan) };
   };
+  api['POST /api/timeline-render/warm-plates'] = async (req, res, url) => {
+    const dir = need(); const b = await readJson(req);
+    const tid = (b && b.timeline) || (url && url.searchParams.get('timeline')) || 'main';
+    if (String(req.headers['x-cutwright-actor'] || '').toLowerCase() === 'agent') {
+      const RV = require('../doc/review'), td = tlDir(dir, tid);
+      const why = RV.blockWarmPlates(RV.status(td, store().load(td), dir));
+      if (why) throw new HttpError(403, why);
+    }
+    const plan = makePlan(dir, false, tlDir(dir, tid), tid);
+    if (plan.errors.length) throw new HttpError(422, plan.errors.slice(0, 3).join(' '));
+    const laneB = plan.layers.filter((l) => l.lane === 'B');
+    const todo = laneB.filter((l) => !l.cached);
+    if (!todo.length) return { ok: true, started: false, alreadyCached: true, cached: laneB.length, toRender: 0, rev: plan.rev };
+    if (current) throw new HttpError(409, 'A timeline render is already running.');
+    if (ctx.jobs.render || (ctx.busyRender && ctx.busyRender())) throw new HttpError(409, 'A render from the Render tab is running. Wait for it to finish.');
+    if (!ctx.hasDeps()) throw new HttpError(400, 'Scene and overlay clips need the Remotion engine. Click "Install dependencies" in the main app first.');
+    fs.mkdirSync(cacheDir(dir), { recursive: true });
+    const run = { dir, draft: false, rev: plan.rev, procs: new Set(), cancelled: false, state: 'running', phase: 'Pre-rendering plates', step: 0, steps: todo.length, progress: 0, startedAt: Date.now(), summary: summary(plan), timings: {} };
+    current = run; publish();
+    renderLayers(run, plan, todo, 0)
+      .then(() => { run.state = 'done'; run.phase = 'Plates cached'; })
+      .catch((e) => { run.state = run.cancelled ? 'cancelled' : 'failed'; run.error = clean(e.message); log('render', `warm-plates ${run.state}: ${run.error}`, run.cancelled ? 'info' : 'err'); })
+      .finally(() => { run.finishedAt = Date.now(); last = run; current = null; for (const p of run.procs) ctx.killTree(p); publish(); });
+    return { ok: true, started: true, alreadyCached: false, cached: laneB.length - todo.length, toRender: todo.length, rev: plan.rev, clips: todo.map((l) => ({ clipId: l.clip.id, comp: l.comp, alpha: l.alpha })) };
+  };
   api['POST /api/timeline-render/cancel'] = () => { if (!current) throw new HttpError(409, 'No timeline render is running.'); current.cancelled = true; for (const p of current.procs) ctx.killTree(p); return { ok: true }; };
   api['POST /api/timeline-render/clear-cache'] = () => {
     const dir = need(); if (current) throw new HttpError(409, 'A timeline render is running.');
     let n = 0, bytes = 0; const cd = cacheDir(dir);
-    try { for (const f of fs.readdirSync(cd)) { if (!/^(seg|img|scn|ovl|tmp)_/.test(f)) continue; const p = path.join(cd, f); try { bytes += fs.statSync(p).size; } catch { /* dir */ } fs.rmSync(p, { recursive: true, force: true }); n++; } } catch { /* none */ }
+    try { for (const f of fs.readdirSync(cd)) { if (!/^(seg|img|scn|ovl|thumb|tmp)_/.test(f)) continue; const p = path.join(cd, f); try { bytes += fs.statSync(p).size; } catch { /* dir */ } fs.rmSync(p, { recursive: true, force: true }); n++; } } catch { /* none */ }
     return { ok: true, removed: n, bytes };
   };
   ctx.timelineRender = { makePlan, summary, renderLayers, runExclusive, cacheDir, tlDir, stillAt, warmStills, outDir, outName, status };

@@ -4,7 +4,21 @@
 > Start every chat with: **"Read gameplan.md and HANDOFF.md, then start Phase X."** Attach the latest Cutwright zip, `gameplan.md`, `HANDOFF.md`.
 
 ## 1. Status
-- **Build 33**. **Phase 8 done** (Must + Should; all gameplan Phases 0–8 complete). 2026-12-23.
+- **Build 34**. **Fix-up pass (agent gaps) done** (all Phases 0–8 + `FIXUP_agent_gaps.md` complete). 2026-12-23.
+
+## 1v. What changed (Fix-up pass: agent gaps, build 34)
+- **A1 (`review submit` args):** Verified already fixed (`cli/cutwright.js` uses parsed `pos[2]`/`pos[3]`, tested with `--timeline main` before positional args).
+- **A2 (Plate cache warming — breaks catch-22):** Added `POST /api/timeline-render/warm-plates` (`render/index.js`), CLI `warm-plates [--wait]`, MCP `warm_plates`, and `stop=plates` in `GET /api/agent/stopsheet` (`agent/stopsheet.js`). Pre-renders uncached Lane B (`scene`/`overlay`) clips into `.render-cache/` (with alpha verification) once `cutlist` is approved, without producing a draft video (`RV.blockWarmPlates`).
+- **A3 (Approval hashes in `doc/review.js`):** Scene source resolution (`resolveSceneFile`, `collectSceneSources`) now matches composition `id` even when filename differs, recursively hashes local project imports under `src/`, and uses a `MISSING:<scene>` sentinel instead of `''`. `MEDIA` now includes `sfx` and `music`, and `cutlist` hashes `volume` and audio props (`duck`, `duckTo`, `fadeIn`, `fadeOut`).
+- **A4 (Review gate gaps):** `RV.blockCommands(st, list, doc)` now blocks `set_clip`, `move`, `trim`, `split`, `delete`, `ripple_delete`, `set_speed` on existing `scene`/`overlay`/`title` clips (and `remove_track` containing them) before `cutlist` approval. `POST /api/apply` also blocks agent writes in `manual` mode or before `cutlist` approval. `POST /api/assets/import` and `POST /api/timelines/create|delete` respect `x-cutwright-actor: agent` and `manual` mode.
+- **A5 (Contact sheet timeout root cause):** `GET /api/agent/sheet` and `GET /api/agent/stopsheet` previously rendered uncached 1080p scenes at full res just to scale tiles to 320px wide. Added `{ thumb: true }` mode in `render/index.js` (`warmStills` + `stillAt`) using a separate `.render-cache/thumb_<key>.<ext>` at `--scale=0.35 --crf=28 --x264-preset=ultrafast` (~8× fewer pixels, without polluting full-res `scn_`/`ovl_` cache), plus `--x264-preset=veryfast` on full Lane B renders.
+- **A6 (`batch --rev`):** Added `--rev` in `cli/cutwright.js` `batch` and `expectedRev` in `cli/mcp.js` `batch`.
+- **B1–B3 (CLI & MCP additions):** Added footage `import [--copy] [--wait]`, `asset <id>`, `transcribe [--whisper] [--subtitles] [--wait]`, `transcript <id>`; `apply-scene` / `apply_scene` (safe-apply + optional timeline placement); and `timelines` / `timeline create` / MCP `switch_timeline` (with `setTimeline` in `cli/client.js` and async stdin drain fix in `cli/mcp.js`).
+- **C (Guardrail documentation):** Kept `x-cutwright-actor: agent` as an operational guardrail (no breaking session token) and documented this limit explicitly in `AGENT_RULES.md`.
+- **TESTED (Windows, Node v24.18.0, Python 3.11.9, FFmpeg 7.1):**
+  - `npm run test:fixup` (`tools/fixup_agent_gaps_test.js`, **8/8 passed**): A1–A4, A6, B1–B3, plus full scripted CLI+MCP end-to-end flow (import MP4 → SRT transcript → `batch --rev` cut → review gates → cutlist approval → `warm-plates` + `review sheet plates` → timelines create/switch → storyboard & plates approvals → draft render → QC `0 failed`).
+  - `npm run test:review` (all passed), `npm run test:doc` (57/57), `npm run test:footage` (31/31), `npm run test:audio` (7/7), `npm run test:templates` (4/4), `npm run test:relpath` (OK).
+- **NOT TESTED:** `test:api` (uses POSIX `cp -a` on Linux), `test:agent` / `test:render` / `test:editor` / `test:studio` (require Remotion `engine/node_modules` and Playwright Chromium, not installed in this working copy); live Remotion cold-cache timing of `{ thumb: true }` on `GET /api/agent/sheet` (code-verified, needs Remotion engine installed to benchmark).
 
 ## 1u. What changed (Phase 8, build 33)
 - **Four starter templates (`templates/starters.js`, `templates/index.js`):** **Movie Recap** (16:9), **Comic / Manga Recap** (16:9), **Stat Explainer** (16:9), and **Short-Form Clip** (9:16). Each produces a schema-repaired timeline document (tracks, starter title/scene/caption structure, beat markers, guidance comment) plus a full `AGENT_BRIEF.md`.

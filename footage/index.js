@@ -179,7 +179,11 @@ module.exports = function initFootage(ctx) {
   api['POST /api/assets/import'] = async (req) => {
     const dir = need();
     const b = await readJson(req);
-    const actor = actorOf(b);
+    const isAgent = req && req.headers && String(req.headers['x-cutwright-actor'] || '').toLowerCase() === 'agent';
+    const actor = isAgent ? 'agent' : actorOf(b);
+    if (actor === 'agent' && ctx.doc && ctx.doc.review && ctx.doc.review.read(dir).mode === 'manual') {
+      throw new HttpError(403, 'Manual mode: the user imports footage.');
+    }
     if (typeof b.path !== 'string' || !b.path.trim()) throw new HttpError(400, 'path is required (the full path of a file on this PC)');
     const p = b.path.trim().replace(/^"(.*)"$/, '$1');
     if (!path.isAbsolute(p)) throw new HttpError(400, 'path must be a full path, for example C:\\Videos\\clip.mp4');

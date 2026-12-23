@@ -74,21 +74,21 @@ module.exports = function initAgent(ctx) {
   api['GET /api/agent/stopsheet'] = async (req, res, url) => {
     const dir = need(); const id = tid(url); const td = tdir(dir, url); const doc = store().load(td); const fps = store().fpsOf(td);
     const stop = url.searchParams.get('stop');
-    if (stop !== 'cutlist' && stop !== 'storyboard') throw new HttpError(400, 'stop must be cutlist or storyboard');
-    const all = SS[stop](doc, fps); if (!all.length) throw new HttpError(409, `Nothing to show for the ${stop === 'cutlist' ? 'cut list: there are no footage, image or audio clips' : stop} yet.`);
+    if (stop !== 'cutlist' && stop !== 'storyboard' && stop !== 'plates') throw new HttpError(400, 'stop must be cutlist, storyboard or plates');
+    const all = SS[stop](doc, fps); if (!all.length) throw new HttpError(409, `Nothing to show for ${stop} yet.`);
     const PER = 24; const pages = Math.ceil(all.length / PER);
     const page = url.searchParams.get('page') ? int(url.searchParams.get('page'), 'page') : 1;
     if (page < 1 || page > pages) throw new HttpError(400, `page is 1 to ${pages}`);
     const rows = all.slice((page - 1) * PER, page * PER);
     const t0 = Date.now(); const frames = rows.filter((r) => r.frame !== null).map((r) => r.frame);
-    if (frames.length) await TR().warmStills(dir, id, frames);
+    if (frames.length) await TR().warmStills(dir, id, frames, { thumb: true });
     const work = path.join(A(dir), `sheetwork_${process.pid}_${Date.now().toString(36)}`); fs.mkdirSync(work, { recursive: true });
     try {
       let n = 0;
       for (const r of rows) {
         if (r.frame === null) continue;
         const out = path.join(A(dir), 'stills', `still_${id}_rev${doc.rev}_f${r.frame}.png`);
-        await TR().stillAt(dir, id, r.frame, out); r.url = url_(dir, out); r.picture = ++n;
+        await TR().stillAt(dir, id, r.frame, out, null, { thumb: true }); r.url = url_(dir, out); r.picture = ++n;
         fs.copyFileSync(out, path.join(work, `seq_${String(n).padStart(3, '0')}.png`));
       }
       let file = null;
@@ -138,11 +138,11 @@ module.exports = function initAgent(ctx) {
     const cols = Math.min(frames.length, Math.max(1, url.searchParams.get('cols') ? int(url.searchParams.get('cols'), 'cols') : 4)); const rows = Math.ceil(frames.length / cols);
     const work = path.join(A(dir), `sheetwork_${process.pid}_${Date.now().toString(36)}`); fs.mkdirSync(work, { recursive: true });
     try {
-      await TR().warmStills(dir, id, frames);
+      await TR().warmStills(dir, id, frames, { thumb: true });
       const made = [];
       for (let i = 0; i < frames.length; i++) {
         const out = path.join(work, `seq_${String(i + 1).padStart(3, '0')}.png`);
-        const info = await TR().stillAt(dir, id, frames[i], out); made.push(info);
+        const info = await TR().stillAt(dir, id, frames[i], out, null, { thumb: true }); made.push(info);
         noteStill(dir, { frame: frames[i], rev: info.rev, timeline: id, file: 'sheet' });
       }
       const rev = made[0].rev; const out = path.join(A(dir), 'sheets', `sheet_${id}_rev${rev}_${from}-${to}_${frames.length}.jpg`); fs.mkdirSync(path.dirname(out), { recursive: true });

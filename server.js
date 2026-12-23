@@ -35,7 +35,7 @@ const PORT = Number(process.env.PORT) || 3333;
 const STUDIO_PORT = Number(process.env.STUDIO_PORT) || 3123;
 let studioPort = STUDIO_PORT; // may move to a free port at start
 const IS_WIN = process.platform === 'win32';
-const BUILD = 33; // bump together with WEB_BUILD in web/app.js so the page can detect a stale server
+const BUILD = 34; // bump together with WEB_BUILD in web/app.js so the page can detect a stale server
 
 /* ------------------------------------------------------------------ */
 /* small utils                                                         */
@@ -1195,8 +1195,15 @@ api['POST /api/clashes'] = async (req) => {
   return { clashes: analyzeClashes(items) };
 };
 
-api['POST /api/apply'] = async (req) => {
+api['POST /api/apply'] = async (req, res, url) => {
   const { files = [], npm = [], note = '', anyway = false, disable = [] } = await readJson(req);
+  if (String(req.headers['x-cutwright-actor'] || '').toLowerCase() === 'agent' && ctx.doc && ctx.doc.review && ctx.doc.store) {
+    const tid = (url && url.searchParams && url.searchParams.get('timeline')) || 'main';
+    const td = ctx.doc.variants.resolve(PROJECT, tid, HttpError);
+    const st = ctx.doc.review.status(td, ctx.doc.store.load(td), PROJECT);
+    if (st.mode === 'manual') throw new HttpError(403, 'Manual mode: the agent may not write scene files directly.');
+    if (st.mode === 'review' && st.stops[0].state !== 'approved') throw new HttpError(403, 'The cut list is not approved yet, so no scene files yet. Run: review submit cutlist');
+  }
   if (!Array.isArray(files) || (!files.length && !npm.length)) throw new HttpError(400, 'Nothing to apply');
   const disableSet = new Set((Array.isArray(disable) ? disable : []).map((p) => guessRel(p)));
   const targets = [];

@@ -68,7 +68,8 @@ module.exports = function initDoc(ctx) {
   };
   const gate = (req, b, td, list) => {
     if (actorOf(req, b) !== 'agent') return;
-    const why = RV.blockCommands(reviewOf(td), list);
+    const doc = store.load(td);
+    const why = RV.blockCommands(reviewOf(td), list, doc);
     if (why) throw new M.DocError('forbidden', why, 403);
   };
   const userOnly = (req, b) => { if (actorOf(req, b) !== 'user') throw new M.DocError('forbidden', 'Only the user can do that', 403); };
@@ -139,12 +140,15 @@ module.exports = function initDoc(ctx) {
   api['GET /api/timelines'] = wrap(() => ({ timelines: variants.list(dir()) }));
   api['POST /api/timelines/create'] = wrap(async (req) => {
     const b = await readJson(req);
+    if (actorOf(req, b) === 'agent' && RV.read(dir()).mode === 'manual') throw new M.DocError('forbidden', 'Manual mode: the user creates timelines.', 403);
     const r = variants.create(dir(), store, { name: b.name, width: b.width === undefined ? 1080 : b.width, height: b.height === undefined ? 1920 : b.height, reframe: b.reframe }, HttpError);
     try { sse('timelines', {}); } catch { /* ignore */ }
     return { ok: true, ...r, timelines: variants.list(dir()) };
   });
   api['POST /api/timelines/delete'] = wrap(async (req) => {
-    const b = await readJson(req); variants.remove(dir(), b.id, HttpError);
+    const b = await readJson(req);
+    if (actorOf(req, b) === 'agent' && RV.read(dir()).mode === 'manual') throw new M.DocError('forbidden', 'Manual mode: the user deletes timelines.', 403);
+    variants.remove(dir(), b.id, HttpError);
     try { sse('timelines', {}); } catch { /* ignore */ }
     return { ok: true, timelines: variants.list(dir()) };
   });

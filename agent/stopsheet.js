@@ -1,6 +1,6 @@
 'use strict';
 /* Rows for the cut list and storyboard review sheets, made from the timeline document. Pure. */
-const MEDIA = ['footage', 'image', 'audio', 'voice'], VISUAL = ['footage', 'image', 'scene', 'overlay', 'title'];
+const MEDIA = ['footage', 'image', 'audio', 'voice', 'sfx', 'music'], VISUAL = ['footage', 'image', 'scene', 'overlay', 'title'], GFX = ['scene', 'overlay', 'title'];
 const byStart = (a, b) => a.start - b.start || String(a.id).localeCompare(String(b.id), undefined, { numeric: true });
 const mid = (from, to) => from + Math.floor((to - from) / 2);
 const sec = (f, fps) => `${(f / fps).toFixed(2)} s`;
@@ -11,7 +11,7 @@ function cutlist(doc, fps) {
   return doc.clips.filter((c) => MEDIA.includes(c.type)).sort(byStart).map((c) => {
     const end = c.start + c.duration; const from = c.in || 0; const to = from + Math.round(c.duration * (c.speed || 1));
     const src = c.type === 'image' ? '' : `, source frames ${from}-${to}${c.speed && c.speed !== 1 ? ` at ${c.speed}x` : ''}`;
-    return { clip: c.id, frame: c.type === 'audio' || c.type === 'voice' ? null : mid(c.start, end), label: `${c.id} ${c.type} ${nameOf(doc, c)}${c.assetId ? ` (${c.assetId})` : ''}: timeline ${c.start}-${end} (${sec(c.start, fps)} to ${sec(end, fps)})${src}` };
+    return { clip: c.id, frame: ['audio', 'voice', 'sfx', 'music'].includes(c.type) ? null : mid(c.start, end), label: `${c.id} ${c.type} ${nameOf(doc, c)}${c.assetId ? ` (${c.assetId})` : ''}: timeline ${c.start}-${end} (${sec(c.start, fps)} to ${sec(end, fps)})${src}` };
   });
 }
 
@@ -43,4 +43,12 @@ function changedFrames(before, after, at) {
   return [...out];
 }
 
-module.exports = { cutlist, storyboard, changedFrames };
+/** One row per graphics plate (scene, overlay, title): mid-frame preview of each plate. */
+function plates(doc, fps) {
+  return doc.clips.filter((c) => GFX.includes(c.type)).sort(byStart).map((c) => {
+    const end = c.start + c.duration;
+    return { clip: c.id, frame: mid(c.start, end), label: `${c.id} ${c.type} ${nameOf(doc, c)}: timeline ${c.start}-${end} (${sec(c.start, fps)} to ${sec(end, fps)})` };
+  });
+}
+
+module.exports = { cutlist, storyboard, plates, changedFrames };

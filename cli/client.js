@@ -8,10 +8,11 @@ class ApiError extends Error { constructor(status, message, code) { super(messag
 
 function makeClient({ base = process.env.CUTWRIGHT_URL || 'http://localhost:3333', timeline = process.env.CUTWRIGHT_TIMELINE || '' } = {}) {
   const root = new URL(base);
+  let curTimeline = timeline || '';
   function request(method, path, body) {
     return new Promise((resolve, reject) => {
       const u = new URL(path, root);
-      if (timeline && !u.searchParams.has('timeline') && /^\/api\/(doc|agent|timeline-render)/.test(u.pathname)) u.searchParams.set('timeline', timeline);
+      if (curTimeline && !u.searchParams.has('timeline') && /^\/api\/(doc|agent|timeline-render|apply)/.test(u.pathname)) u.searchParams.set('timeline', curTimeline);
       const data = body === undefined ? null : Buffer.from(JSON.stringify(body));
       const req = http.request({ method, hostname: u.hostname, port: u.port, path: u.pathname + u.search, headers: { 'x-pastecut': '1', 'x-cutwright-actor': 'agent', ...(data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}) } }, (res) => {
         let t = ''; res.on('data', (c) => { t += c; });
@@ -30,6 +31,8 @@ function makeClient({ base = process.env.CUTWRIGHT_URL || 'http://localhost:3333
   const qs = (o) => { const p = new URLSearchParams(); for (const [k, v] of Object.entries(o)) if (v !== undefined && v !== null && v !== '') p.set(k, String(v)); const s = p.toString(); return s ? `?${s}` : ''; };
   return {
     base, request, qs,
+    setTimeline: (id) => { curTimeline = id && id !== 'main' ? String(id) : ''; },
+    getTimeline: () => curTimeline || 'main',
     get: (p, q) => request('GET', p + (q ? qs(q) : '')),
     post: (p, b) => request('POST', p, b || {}),
   };

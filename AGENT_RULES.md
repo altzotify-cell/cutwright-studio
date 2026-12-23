@@ -38,6 +38,10 @@ Report only what you ran and saw. Voice, Whisper and anything needing the user's
 ## Tool lists (MCP)
 The MCP server lists few tools at a time. `stage` switches: `plan` (read), `edit`, `review` (looking and the loop), `render` (render and qc), `all`. Set `CUTWRIGHT_STAGE` to choose the starting stage.
 
+## Limits & guardrails
+- The CLI and MCP server send `x-cutwright-actor: agent` on every request so hand-edit locks and review gates apply. Note: raw HTTP calls without that header default to `user` (the editor's own path), so treat this header as an operational guardrail rather than a host security boundary.
+- Always use `cutwright` CLI or MCP tools rather than raw `curl` or editing `project.json` directly.
+
 ## Setup for an agent host
 CLI: `cutwright` (Windows: `cutwright.cmd`, others: `./cutwright`) from the Studio folder, or `node cli/cutwright.js`.
 MCP, for example in Claude Code: `claude mcp add cutwright -- node C:\path\to\CutwrightStudio\cli\mcp.js`. Other hosts: command `node`, args `[".../cli/mcp.js"]`. Server address: env `CUTWRIGHT_URL` (default `http://localhost:3333`); another timeline version: `CUTWRIGHT_TIMELINE`.

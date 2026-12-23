@@ -14,7 +14,7 @@ const { spawn, spawnSync } = require('child_process');
 
 const SRC = path.resolve(__dirname, '..');
 const PORT = Number(process.env.SWEEP_PORT) || 3395;
-const SKIP = new Set(['POST /api/timeline-render/start', 'POST /api/export/timeline', 'POST /api/install', 'POST /api/studio', 'POST /api/open-folder', 'POST /api/export/open', 'POST /api/sfx/open-folder', 'POST /api/music/open-folder',
+const SKIP = new Set(['POST /api/timeline-render/start', 'POST /api/timeline-render/warm-plates', 'POST /api/export/timeline', 'POST /api/install', 'POST /api/studio', 'POST /api/open-folder', 'POST /api/export/open', 'POST /api/sfx/open-folder', 'POST /api/music/open-folder',
   'POST /api/voice/setup', 'POST /api/voice/generate', 'POST /api/voice/build-full', 'POST /api/voice/transcribe', 'POST /api/sfx/url-import', 'POST /api/sfx/url-import/install',
   'POST /api/phase-g/install-character-package', 'POST /api/render', 'POST /api/render-packs', 'POST /api/render-test-overlay', 'POST /api/check', 'POST /api/engine/test', 'POST /api/sfx/find-packs']);
 
